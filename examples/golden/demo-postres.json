@@ -1,0 +1,12 @@
+{
+  "file": "demo-postres.txt",
+  "kind": "text",
+  "products": [
+    { "name": "Cuajada con melao", "price": 9000 },
+    { "name": "Enyucado", "variant": "x6", "price": 28000 },
+    { "name": "Enyucado", "variant": "x12", "price": 52000 },
+    { "name": "Mousse de corozo", "price": 12000, "description": "corozo, crema y leche condensada" },
+    { "name": "Bandeja surtida", "price": null },
+    { "name": "Alfajores", "variant": "x2", "price": 15000 }
+  ]
+}

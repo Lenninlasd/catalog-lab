@@ -1,0 +1,86 @@
+import unittest
+
+from catalog_lab.report import collect, gates, render, wilson
+from catalog_lab.schema import GoldenMenu, GoldenProduct
+
+MODEL = "claude-haiku-5-5"
+GOLDEN = {
+    "a.txt": GoldenMenu(
+        file="a.txt", kind="photo",
+        products=[GoldenProduct(name="Enyucado", price=28000), GoldenProduct(name="Cuajada", price=None)],
+    ),
+    "trap.txt": GoldenMenu(file="trap.txt", kind="text", trap="not_a_menu", is_menu=False, products=[]),
+}
+
+
+def row(file="a.txt", prices=(28000, None), repetition=1, status="ok", is_menu=True):
+    products = [
+        {"name": name, "variant": None, "price_text": None if price is None else str(price), "price": price, "description": None}
+        for name, price in zip(("Enyucado", "Cuajada"), prices)
+    ]
+    extraction = {"is_menu": is_menu, "products": products} if status == "ok" else None
+    return {
+        "model": MODEL, "file": file, "repetition": repetition, "status": status, "extraction": extraction,
+        "input_tokens": 0, "output_tokens": 0, "seconds": 1.0,
+    }
+
+
+def passed(rows, errors=()):
+    return {name: ok for name, _, ok in gates(collect(rows, list(errors), GOLDEN)[0])}
+
+
+class GatesTest(unittest.TestCase):
+    trap = row("trap.txt", (), is_menu=False)
+
+    def test_a_perfect_answer_passes_every_gate(self):
+        self.assertTrue(all(passed([row(), self.trap]).values()))
+        self.assertIn(": PASS", render(collect([row(), self.trap], [], GOLDEN)))
+
+    def test_a_guessed_price_fails_only_its_gate(self):
+        self.assertEqual([name for name, ok in passed([row(prices=(28000, 5000)), self.trap]).items() if not ok], ["Guessed prices = 0"])
+
+    def test_no_data_is_not_a_pass(self):
+        self.assertFalse(any(passed([self.trap | {"file": "a.txt", "status": "truncated"}]).values()))
+
+    def test_a_trap_does_not_change_the_other_metrics(self):
+        broken_trap = row("trap.txt", (28000, 5000))
+        self.assertEqual([name for name, ok in passed([row(), broken_trap]).items() if not ok], ["Traps: all"])
+
+
+class NotAnswersTest(unittest.TestCase):
+    def test_a_cut_off_answer_is_incomplete_not_wrong(self):
+        result = collect([row(), row(repetition=2, status="truncated")], [], GOLDEN)[0]
+        self.assertEqual((len(result.scores), result.incomplete), (1, 1))
+
+    def test_a_refusal_is_scored_as_an_empty_answer(self):
+        result = collect([row(status="refusal")], [], GOLDEN)[0]
+        self.assertEqual((len(result.scores[0][1].missed), result.incomplete), (2, 0))
+
+    def test_failed_calls_make_the_model_incomplete(self):
+        text = render(collect([row()], [{"model": MODEL}], GOLDEN))
+        self.assertIn("INCOMPLETE", text)
+        self.assertIn("1 failed", text)
+
+
+class RenderTest(unittest.TestCase):
+    def test_files_that_change_between_repetitions(self):
+        text = render(collect([row(), row(repetition=2, prices=(2800, None))], [], GOLDEN))
+        self.assertIn("files that changed between repetitions: 1 of 1 ['a.txt']", text)
+        self.assertIn("wrong price: Enyucado / None: expected 28000, got 2800", text)
+
+    def test_results_by_kind_of_menu(self):
+        self.assertIn("photo  price 100.0% (1/1), coverage 100.0% (2/2)", render(collect([row()], [], GOLDEN)))
+
+
+class WilsonTest(unittest.TestCase):
+    def test_no_errors_in_300_prices_is_not_proof_of_perfection(self):
+        low, high = wilson(300, 300)
+        self.assertLess(low, 0.99)
+        self.assertAlmostEqual(high, 1.0)
+
+    def test_no_data(self):
+        self.assertIsNone(wilson(0, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

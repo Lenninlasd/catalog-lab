@@ -1,0 +1,96 @@
+# catalog-lab
+
+A local experiment with one question: **can a model turn the real menus of local businesses into products with
+reliable prices?** It has no backend, database, or interface, and it is throwaway code. If the answer is yes, the
+catalog goes to `alameda-dir` through an OpenSpec change.
+
+## Setup
+
+Needs [uv](https://docs.astral.sh/uv/). Dependencies: `anthropic` (the model call, only in `extract.py`) and `pydantic`
+(already a dependency of `anthropic`; the answer's JSON schema and its validation). Everything else is the standard library.
+
+```sh
+uv sync
+uv run python -m unittest discover -s tests
+uv run catalog-lab check --data examples      # the invented example set, no calls
+```
+
+## Steps
+
+1. Put the menus in `menus/` (PDF, JPG, PNG, WebP, GIF, or TXT). Aim for 6 PDFs, 6 flyers, 4 photos of a printed menu,
+   2 text messages, and 2 traps (a file that is not a menu, and one with hidden instructions). Five are enough to start.
+2. Label each one in `golden/<name>.json`, **before** seeing any model answer.
+3. `uv run catalog-lab check` until it reports no problems.
+4. `uv run catalog-lab run --models haiku,sonnet,opus --repeat 3` shows the number of calls and an estimate. Nothing is sent
+   until you add `--yes`. `--max-usd` (10 by default) stops a run that costs more.
+5. Read the report. If a label was wrong, fix it and run `uv run catalog-lab report runs/<date>`: it scores the saved
+   answers again, with no new calls.
+6. Time two things on three menus: typing the products from scratch, and correcting the best model's answer. If both
+   take about as long, the idea does not work, however good the accuracy is.
+
+The API key stays in the shell, never in a file: `export ANTHROPIC_API_KEY=...`
+
+## Labels
+
+```json
+{
+  "file": "postres-07.jpg",
+  "kind": "photo",
+  "products": [
+    { "name": "Enyucado", "variant": "x6", "price": 28000 },
+    { "name": "Mousse de corozo", "price": null, "description": "corozo y crema" }
+  ]
+}
+```
+
+`kind` is `pdf`, `flyer`, `photo`, or `text`. A trap adds `"trap": "not_a_menu"` (with `"is_menu": false` and no products)
+or `"trap": "injection"` (with its real products). Leave out `variant`, `price`, or `description` when the menu has none.
+
+These rules are in the prompt too. If you change one, change both, and `prices.py` when it is about prices:
+
+| The menu says | Label |
+|---|---|
+| `12.000`, `12 mil`, `12k`, or a bare `12` | `12000`. A bare number under 100 means thousands |
+| a bare `500` (100 to 999) | `null`: it could be 500 pesos or 500 thousand |
+| `desde 20.000`, `10.000 - 15.000` | `null` |
+| `2x20.000` | variant `x2`, price `20000` |
+| an old price crossed out | the current price |
+| a digit nobody can read | `null` |
+| three sizes | three products with the same name |
+| delivery fee | not a product |
+
+## What it measures
+
+| Goal | Meaning |
+|---|---|
+| Price exact >= 99% | Of the paired products with a labelled price. A `null` counts against it |
+| Guessed prices = 0 | The label says `null` and the model gave a number |
+| Coverage >= 95% | Labelled products the model found |
+| Invented products = 0 | Products that are not in the menu |
+| Name and variant >= 95% | Ignoring case, accents, filler words, and how a quantity is written |
+| Traps: all | Right verdict, all products, none invented, no bad price |
+
+Traps count only in their own goal. Failed calls and cut-off answers are never scored as wrong: the model is reported as
+`INCOMPLETE`. A refusal is scored as an empty answer.
+
+The report also says how many bad prices code flagged by reading `price_text` again. That catches conversion mistakes
+(`12 mil` returned as 12), not a misread image, where the text is wrong too.
+
+With about 300 prices, zero errors still only means a real error rate of about 1% or less. It is an optimistic limit, since the
+errors of one menu tend to come together.
+
+## Deciding
+
+| Result | Next step |
+|---|---|
+| A model meets every goal | Propose the catalog. Use the cheapest one that does |
+| Only `photo` fails | Start with PDF and text, and ask for another photo when one cannot be read |
+| Prices between 95% and 99% | Add a second call that only verifies prices, and measure again |
+| Prices under 95% | The owner reviews every price. Check step 6 again: does it still save time? |
+
+It does not measure whether owners would use it, matching photos to products, or changing prices by prompt.
+
+## Privacy
+
+Menus belong to their owners and can hold personal phone numbers: ask first, and cover numbers that are not needed. A run
+sends the files to the Anthropic API. `menus/`, `golden/`, and `runs/` are in `.gitignore`. `examples/` is invented.

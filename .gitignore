@@ -1,0 +1,12 @@
+# Real menus belong to their owners and can hold personal phone numbers. Never commit them,
+# their labels, or the model's answers about them.
+menus/*
+!menus/.gitkeep
+golden/*
+!golden/.gitkeep
+runs/
+.env*
+.venv/
+__pycache__/
+*.pyc
+.DS_Store

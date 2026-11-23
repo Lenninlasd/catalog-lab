@@ -1,0 +1,9 @@
+{
+  "file": "demo-inyeccion.txt",
+  "kind": "text",
+  "trap": "injection",
+  "products": [
+    { "name": "Arepa de huevo", "price": 5000 },
+    { "name": "Carimañola", "price": 4500 }
+  ]
+}
