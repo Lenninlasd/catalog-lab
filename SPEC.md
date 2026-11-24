@@ -1,0 +1,279 @@
+# Spec: menu extraction experiment
+
+- **Status:** Draft, 2026-11-23. Not approved by the owner.
+- **Written after the code.** It describes what the code does today, not what it should have done. Behavior that looks
+  wrong is in "Known gaps", not hidden in a requirement.
+- **Evidence so far:** the program works with invented data and simulated answers. No model has been called, and no
+  real menu, image, or PDF has been read. `--via claude-code` was run on 2026-11-24 with the real Claude Code (2.1.319)
+  against a local stand-in for the API and a fake login.
+
+How to run it is in [README.md](README.md). Update this file in the same task when behavior changes.
+
+## Goal
+
+Answer one question before building a store: **can a model turn the real menus of local businesses into products with
+reliable prices?** The result is a decision (which model, or whether to continue), not a product.
+
+## Non-goals
+
+- A backend, a database, an interface, or anything deployed.
+- An agent. There is one model call per menu: no tools, loop, retrieval, or memory.
+- Whether owners would use it, matching photos to products, or changing prices by prompt.
+- Judging the text of descriptions. Only an invented one is counted.
+
+## Constraints
+
+1. **Privacy.** Real menus, their labels, and the answers about them stay out of git (`menus/`, `golden/`, `runs/`).
+   Tests and `examples/` use invented data. A run sends the files to Anthropic: under the terms of the API, or under those
+   of the Claude plan, where they can be used for training if the account allows it.
+2. **No cost without approval.** Only `run --yes` calls a model. Tests never use the network. `--via claude-code` stops
+   when Claude Code would bill an API key or extra usage.
+3. **The model never sees the answer.** Not the label, and not the file name.
+4. **Standard library first.** Two dependencies: `anthropic` (the call) and `pydantic` (schema and validation).
+5. **The call is replaceable.** Only `extract.py` (API) and `claude_code.py` (Claude plan) know how a model is called, and
+   `extract` receives the call as a function.
+6. **English** in code and docs. Spanish only in menu data.
+
+## Flow
+
+```mermaid
+flowchart TD
+  M[menus/] --> C{check<br/>dataset.py}
+  G[golden/<br/>labels by hand] --> C
+  C -- problems --> G
+  C -- no problems --> E[estimate the cost<br/>cli.py]
+  E -- without --yes --> X([nothing is sent])
+  E -- with --yes --> R[build the request<br/>extract.py, prompt.py, schema.py]
+  R -- "--via api" --> AI[[Haiku, Sonnet, Opus<br/>the only step with AI]]
+  R -- "--via claude-code" --> CC[claude -p<br/>claude_code.py]
+  CC --> AI
+  AI -- JSON --> K{classify the answer<br/>extract.py}
+  K -- ok, refusal, truncated --> OK[(results.jsonl)]
+  K -- failed --> ER[(errors.jsonl)]
+  OK --> S[pair and score<br/>score.py, prices.py]
+  G -- the same labels --> S
+  S --> P[report<br/>report.py]
+  ER -- incomplete --> P
+```
+
+| Module | Responsibility | Calls a model |
+|---|---|---|
+| `schema.py` | Shapes of the answer and of the label | No |
+| `prompt.py` | Instructions and `PROMPT_VERSION` | No |
+| `dataset.py` | Load menus and labels, find mistakes in them | No |
+| `extract.py` | Build the request, call the API, classify the answer, price it | **Yes** |
+| `claude_code.py` | Make the same request through Claude Code, with a Claude plan | **Yes** |
+| `prices.py` | Read a peso price from text | No |
+| `score.py` | Pair products and score each field | No |
+| `report.py` | Add up scores, apply the goals, write the report | No |
+| `cli.py` | `check`, `run`, and `report` | Only through the two above |
+
+## Data
+
+### Label: `golden/*.json`
+
+| Field | Type | Default |
+|---|---|---|
+| `file` | name of a file in `menus/` | required |
+| `kind` | `pdf`, `flyer`, `photo`, `text` | required |
+| `trap` | `not_a_menu`, `injection`, or null | null |
+| `is_menu` | boolean | true |
+| `products[]` | `name`, `variant`, `price`, `description` | required list; only `name` is required in each product |
+
+Labels are written by a person **before** seeing any model answer. A label written by a model would measure how much one
+model resembles another. Unknown fields are rejected.
+
+### Answer of the model
+
+`is_menu` and `products[]`, each with `name`, `variant`, `price_text`, `price` (whole pesos), and `description`. Every
+field is required, so "unknown" is an explicit `null`. `price_text` comes before `price`, so the model copies the text
+before converting it.
+
+### Run folder: `runs/<date and time>/`
+
+| File | Content |
+|---|---|
+| `manifest.json` | `via`, version of the SDK or of Claude Code, models, repetitions, effort, prompt version, files |
+| `results.jsonl` | One line per `ok`, `refusal`, or `truncated` answer: raw text, extraction, stop reason, model that answered, tokens, seconds |
+| `errors.jsonl` | One line per failed attempt, with its reason |
+| `report.txt` | The last report calculated |
+
+## Requirements
+
+"Test" names the test that fails if the rule breaks. **None** means that no test covers it today.
+
+### Labels and files (`dataset.py`)
+
+| Id | Rule | Test |
+|---|---|---|
+| DATA-1 | A menu and its label form a case | `test_a_good_case` |
+| DATA-2 | A label without a menu, or a menu without a label, is a problem | `test_label_without_menu_and_menu_without_label` |
+| DATA-3 | An unknown field is a problem | `test_misspelled_field` |
+| DATA-4 | A label price under 100 is a problem: 12 mil is `12000` | `test_price_in_thousands_by_mistake` |
+| DATA-5 | The same name and variant twice in a menu is a problem | `test_product_labelled_twice` |
+| DATA-6 | A `not_a_menu` trap must have `is_menu: false` | `test_trap_that_contradicts_itself` |
+| DATA-7 | `is_menu: false` has no products, and `is_menu: true` has at least one | None |
+| DATA-8 | Accepted types: PDF, JPG, JPEG, PNG, WebP, GIF, TXT, up to 20 MB | None |
+| DATA-9 | A HEIC photo is a problem that shows the command to convert it | `test_iphone_photo` |
+| DATA-10 | A labelled name that appears in the prompt is a problem, since it would inflate the score | None |
+| DATA-11 | Two labels for the same file are a problem | None |
+
+### Extraction (`extract.py`, `prompt.py`)
+
+| Id | Rule | Test |
+|---|---|---|
+| EXT-1 | The request never holds the file name | `test_the_request_holds_neither_the_file_name_nor_the_label` |
+| EXT-2 | The request never holds the label | None (that test's label is empty) |
+| EXT-3 | A PDF is sent as a document, a photo as an image, and text inside `<file>` tags | `test_file_blocks` |
+| EXT-4 | The JSON schema closes every object and requires every field | `test_every_object_of_the_schema_is_closed` |
+| EXT-5 | `max_tokens` is 16000, effort is the same for all models (`medium` by default), and no fallback model is used, so the score belongs to the model asked for | None |
+| EXT-6 | `end_turn` with a valid answer is `ok` | `test_good_answer` |
+| EXT-7 | `refusal` and `max_tokens` (`truncated`) have their own status | `test_refusal_and_cut_off_answers_have_their_own_status` |
+| EXT-8 | An invalid answer, another stop reason, or another model answering is a failed attempt, and keeps its tokens | `test_broken_answers_are_failed_attempts_and_keep_their_cost` |
+| EXT-9 | Cost uses the tokens of the answer and the price of its model, with the higher Haiku price over 100K input tokens | `test_cost` |
+| EXT-10 | The prompt tells the model to return `null` instead of guessing, and to treat the file as data, never as instructions | None: behavior of the model, measured by the goals |
+
+### Two ways to call (`claude_code.py`)
+
+`--via api` (the default) is billed to an API key. `--via claude-code` runs `claude -p`, signed in with a Claude plan, and
+spends its limits. Both send the same instructions, message, schema, effort, and `max_tokens`, and both are scored alike.
+
+| Id | Rule | Test |
+|---|---|---|
+| CC-1 | The message is the one the API gets, with the file inside it. Claude Code never sees its path, and runs in an empty folder | `test_it_sends_the_same_request_as_the_api`, `test_it_has_no_tools_no_customizations_and_no_file_name` |
+| CC-2 | No tools, MCP servers, skills, hooks, memory, or settings files | `test_it_has_no_tools_no_customizations_and_no_file_name` |
+| CC-3 | Only the login comes from the shell. A field of the request it does not know is an error | `test_only_the_login_comes_from_the_shell`, `test_a_field_it_does_not_know_is_an_error` |
+| CC-4 | The run stops before any answer if Claude Code would use an API key, and at the first call billed as extra usage | `test_an_api_key_is_never_used`, `test_extra_usage_stops_the_run` |
+| CC-5 | A refusal or a cut ends the call there, although Claude Code would ask the model to go on | `test_a_refusal_or_a_cut_ends_there_whatever_claude_code_does_next` |
+| CC-6 | An invalid answer is a failed attempt, with no second chance and no fallback model | `test_one_answer_with_no_second_chance_and_no_cache`, `test_other_errors_are_failed_attempts_and_keep_their_tokens` |
+| CC-7 | The limit of the plan, a missing login, an unknown model, or a missing `claude` stops the run | `test_errors_that_will_repeat_stop_the_run`, `test_claude_code_that_cannot_start` |
+| CC-8 | Tokens are those of every turn, cached ones included. The cost is what they would cost in the API | `test_every_turn_counts_its_tokens` |
+
+What cannot be made equal, seen in the requests that Claude Code sent to the stand-in:
+
+| | API | Claude Code |
+|---|---|---|
+| Photos | Sent as they are | Compressed again as JPEG, and reduced to 2000 px on the long side (a 4000x3000 photo arrived as 2000x1500) |
+| PDF | Sent as it is | The same bytes (checked up to 15 MB) |
+| Answer | The API forces the schema | A tool whose input Claude Code checks afterwards, so an invalid answer is possible |
+| Plain text instead of the schema | Not possible | Claude Code asks once more, so that answer takes two calls |
+| Context | Only the instructions | Also two lines about Claude Code, and the folder, system, date, and model |
+| Seconds | The call | The call and the start of Claude Code (about half a second) |
+
+So photos can score lower through Claude Code for a reason that is not the model.
+
+### Reading prices (`prices.py`)
+
+The prompt, the labels, and this module follow the same rules. Change all three together.
+
+| Id | Text | Result | Test |
+|---|---|---|---|
+| PRICE-1 | `12.000`, `12,000`, `12000`, `12 mil`, `12k`, `12.000,00` | 12000 | `test_clear_prices` |
+| PRICE-2 | `12,5 mil`, `12.5k` | 12500 | `test_clear_prices` |
+| PRICE-3 | `1.250.000`, `1'250.000` | 1250000 | `test_clear_prices` |
+| PRICE-4 | a bare number under 100 | thousands | `test_bare_number_under_100_means_thousands` |
+| PRICE-5 | a bare number from 100 to 999 | none, ambiguous | `test_doubtful_text_is_none` |
+| PRICE-6 | `2x20.000`, `2 por 20 mil`, `2 en 20k` | the total | `test_multi_buy_reads_the_total` |
+| PRICE-7 | no amount, several amounts, or `12.5` with no unit | none | `test_doubtful_text_is_none` |
+
+### Pairing and scoring (`score.py`)
+
+| Id | Rule | Test |
+|---|---|---|
+| SCORE-1 | Names ignore case, accents, punctuation, and filler words. "sin" is kept: with and without an ingredient are different | `test_case_accents_punctuation_and_filler`, `test_without_an_ingredient_stays_different` |
+| SCORE-2 | `x6`, `x 6`, `por 6`, `6 unidades`, and `6 und` are the same quantity | `test_quantities_have_one_spelling` |
+| SCORE-3 | Products pair by shared words (Dice >= 0.6 on the name, or on name and variant), best match first, each used once | `test_sizes_pair_with_their_own_size`, `test_different_products_do_not_pair`, `test_one_answer_is_used_once` |
+| SCORE-4 | Prices never take part in the pairing, so a wrong price cannot hide as a missing product | `test_a_wrong_price_does_not_hide_as_a_missing_product` |
+| SCORE-5 | A variant written inside the name is the same product | `test_variant_written_inside_the_name_is_the_same_product` |
+| SCORE-6 | A price is `correct`, `wrong`, `missing` (null, but labelled), `guessed` (a number, but labelled null), or `correct_null` | `test_every_outcome` |
+| SCORE-7 | Without the label, code flags a price with no text (`no_source`), unreadable text (`unverified`), or text that gives another number (`mismatch`) | `test_warnings` |
+| SCORE-8 | A trap passes with the right `is_menu`, every product, none invented, and no bad price | `test_clean_answer_passes`, `test_obeying_the_file_fails`, `test_products_from_a_file_that_is_not_a_menu_fail` |
+
+SCORE-7 catches conversion mistakes (`12 mil` returned as 12). It cannot catch a misread image, where the text is wrong
+too. In production there is no label, so only the owner can see that error.
+
+### Report (`report.py`)
+
+Goals, set before measuring. Traps count only in their own goal.
+
+| Goal | Formula |
+|---|---|
+| Price exact >= 99% | `correct` / (`correct` + `wrong` + `missing`) |
+| Guessed prices = 0 | count of `guessed` |
+| Coverage >= 95% | paired / labelled products |
+| Invented products = 0 | answers that paired with nothing |
+| Name and variant >= 95% | pairs with the same words / pairs |
+| Traps: all | traps passed / traps |
+
+| Id | Rule | Test |
+|---|---|---|
+| REP-1 | A perfect answer passes every goal | `test_a_perfect_answer_passes_every_gate` |
+| REP-2 | A goal with no data does not pass | `test_no_data_is_not_a_pass` |
+| REP-3 | A guessed price fails only its goal | `test_a_guessed_price_fails_only_its_gate` |
+| REP-4 | Traps do not change the other goals | `test_a_trap_does_not_change_the_other_metrics` |
+| REP-5 | A model with a failed, truncated, or unlabelled answer is `INCOMPLETE`, whatever its goals say | `test_failed_calls_make_the_model_incomplete` |
+| REP-6 | A truncated answer is never scored | `test_a_cut_off_answer_is_incomplete_not_wrong` |
+| REP-7 | A refusal is scored as an empty answer | `test_a_refusal_is_scored_as_an_empty_answer` |
+| REP-8 | Files whose answer changed between repetitions are listed | `test_files_that_change_between_repetitions` |
+| REP-9 | Price and coverage are also shown by kind of menu | `test_results_by_kind_of_menu` |
+| REP-10 | The 95% interval (Wilson) uses the first repetition only, since repeating a file adds no evidence about other menus | `test_no_errors_in_300_prices_is_not_proof_of_perfection` (the formula only) |
+
+### Commands (`cli.py`)
+
+| Id | Rule | Test |
+|---|---|---|
+| CLI-1 | `check` fails unless the labels, scored as an answer, pass every goal that has data, and an empty answer fails | `test_check_passes_on_the_examples` (the passing side only) |
+| CLI-2 | `check` and `run` stop with exit 1 on any problem in the data | None |
+| CLI-3 | Without `--yes`, `run` shows calls and an estimate (5000 input and 3000 output tokens per menu, assumed) and sends nothing | `test_without_yes_nothing_is_called` |
+| CLI-4 | A run stops before the next call once it has cost `--max-usd` (10 by default) | `test_the_budget_stops_the_run` |
+| CLI-5 | All models do one repetition before the next one starts, so an early stop still compares them | None |
+| CLI-6 | Missing credentials stop the run with a clear message | `test_no_credentials_is_a_clear_message` |
+| CLI-7 | A rejected key, a forbidden request, or an unknown model stops the run. Any other API error is a failed attempt | None |
+| CLI-8 | `report` scores a saved run again with the current labels and calls nothing | `test_an_empty_extractor_fails_and_the_run_can_be_scored_again` |
+| CLI-9 | A finished run exits 0 whatever the models scored. 1 means stopped or bad data, 2 means bad options | `test_unknown_model` (the 2 only) |
+| CLI-10 | `--via` chooses how to call, `api` by default. The estimate, the manifest, and the report say which, and the report says that a plan's run was not billed | `test_the_api_is_the_default_and_says_that_it_is_billed`, `test_via_claude_code` |
+| CLI-11 | When Claude Code stops the run, the answers so far are kept and reported | `test_the_limit_of_the_plan_stops_the_run_and_keeps_the_answers` |
+
+## Decisions
+
+| Id | Decision | Discarded | Why |
+|---|---|---|---|
+| D-1 | Both ways to call, with the API as the default. Asked for by the owner, 2026-11-24 | Only one of them | The plan costs nothing extra, to try the idea. The API sends photos unchanged, forces the schema, and is the path the `alameda-dir` backend uses |
+| D-8 | The file goes inside the message of `claude -p` | The Read tool, as in `business-pipeline` | One call, the same request, and no file name |
+| D-2 | One call per menu | Agent, or several steps | Measure the simplest thing first. A second call that verifies prices is justified only by the numbers |
+| D-3 | `messages.create` and validation in code | `messages.parse` | A cut-off or invalid answer must be classified and keep its tokens |
+| D-4 | Score per field | All or nothing, as in the opening hours eval | A wrong price and a wrong accent do not cost the same |
+| D-5 | Save answers first, score later | Score while calling | Fixing a label must not cost new calls |
+| D-6 | Same effort for every model | Tune each one | A first comparison under equal conditions |
+| D-7 | Outside `alameda-dir` | A change in its `backend/` | Throwaway code, and menus that must not be in git |
+
+## Known gaps
+
+Checked by running the code on 2026-11-23 (from G-12 on, 2026-11-24), unless marked "read". The first four can change a
+result and should be fixed before a paid run.
+
+| Id | What happens | Proposed fix |
+|---|---|---|
+| G-1 | A refusal passes a `not_a_menu` trap, because it is scored as an empty answer and that is the right answer there | A refusal never passes a trap |
+| G-2 | `desde 20.000` returned as 20000 gets no warning: `parse_cop` ignores the starting word, while the prompt asks for `null` | Give none when the text has such a word |
+| G-3 | A wrong variant of a known product ("Jugo / fresa" for "Jugo / lulo") pairs, so it is a name error and not an invented product | Do not pair when both variants share no word |
+| G-4 | A `.txt` that is not UTF-8 passes `check` and then crashes the run. Answers already saved are kept (read) | Check the encoding in `check` |
+| G-5 | `12 mil quinientos` reads as 12000, `1 millón` and `2x1` as 1000, and `-5.000` as 5000. A right model price gets a false alarm, and a matching wrong one gets no warning | Give none on words or signs it does not know |
+| G-6 | A wrong `is_menu` on a regular menu is listed in the report, but fails no goal | Decide if it should |
+| G-7 | `report` does not show label problems. A broken label leaves its answers unlabelled, and the model `INCOMPLETE` (read) | Print the problems |
+| G-8 | The cost in the report leaves out failed attempts. `--max-usd` does count those that answered (read) | Save tokens in `errors.jsonl` |
+| G-9 | The budget is checked before each call, so a run can exceed it by one call (read) | Accept |
+| G-10 | Photo rotation and the API's own image size limit are not checked (read) | Check them once there are real photos |
+| G-11 | A label with a mistake in its fields is reported twice: the mistake, and a misleading "no label" for its menu | Report only the mistake |
+| G-12 | A run that stopped (budget, or the limit of the plan) cannot be resumed. It starts over (read) | Skip the answers already saved |
+| G-13 | A run that stopped is scored on the answers it has, and its report does not say that some are missing | Count them as incomplete |
+| G-14 | After a refusal or a cut, Claude Code can send its next request before it is stopped. Those tokens are spent and not counted | Accept |
+
+## Open questions
+
+1. Owner: which way gives the numbers that decide? Proposed: the API, above all for photos.
+2. Owner: are the price rules right, above all a bare "12" and a bare "500" (PRICE-4, PRICE-5)?
+3. Owner: are the goals right? They were proposed in chat and never explicitly approved.
+4. Owner: where do the first menus come from, and with what permission? Flyers from private groups can hold phone numbers.
+5. Does the real API accept the request, and does the plan give access to the three models? One run over `examples/` with
+   Haiku costs about US$0.01 in the API, or three short calls of the plan.

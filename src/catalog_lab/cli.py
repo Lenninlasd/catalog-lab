@@ -1,4 +1,4 @@
-"""catalog-lab check | run | report. Only `run --yes` calls a model and costs money."""
+"""catalog-lab check | run | report. Only `run --yes` calls a model, and costs money or spends a plan's limits."""
 
 import argparse
 import json
@@ -7,6 +7,8 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from catalog_lab import claude_code
+from catalog_lab.claude_code import ClaudeCodeUnavailable, make_claude_code_call
 from catalog_lab.dataset import Case, load_cases
 from catalog_lab.extract import MODELS, AttemptFailed, CallModel, cost_usd, extract, make_client_call
 from catalog_lab.prompt import PROMPT_VERSION
@@ -17,20 +19,24 @@ from catalog_lab.schema import Extraction, Product
 ASSUMED_INPUT_TOKENS = 5_000
 ASSUMED_OUTPUT_TOKENS = 3_000
 
+CALLS: dict[str, Callable[[], CallModel]] = {"api": make_client_call, "claude-code": make_claude_code_call}
 
-def main(argv: list[str] | None = None, make_call: Callable[[], CallModel] = make_client_call) -> int:
+
+def main(argv: list[str] | None = None, calls: dict[str, Callable[[], CallModel]] = CALLS) -> int:
     parser = argparse.ArgumentParser(prog="catalog-lab", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
     check = commands.add_parser("check", help="validate the menus, the labels, and the scorer; no calls")
-    run = commands.add_parser("run", help="extract every menu with each model; billed, needs --yes")
+    run = commands.add_parser("run", help="extract every menu with each model; needs --yes")
     report = commands.add_parser("report", help="score a saved run again with the current labels; no calls")
     for command in (check, run, report):
         command.add_argument("--data", type=Path, default=Path("."), help="folder with menus/ and golden/")
+    run.add_argument("--via", default="api", choices=list(CALLS),
+                     help="api: billed to ANTHROPIC_API_KEY; claude-code: spends the limits of your Claude plan")
     run.add_argument("--models", default="haiku", help=f"comma-separated: {', '.join(MODELS)}")
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--effort", default="medium", choices=["low", "medium", "high"])
-    run.add_argument("--max-usd", type=float, default=10.0, help="stop once the run has cost this much")
+    run.add_argument("--max-usd", type=float, default=10.0, help="stop once the run has cost this much, at API prices")
     run.add_argument("--yes", action="store_true", help="really call the API")
     run.add_argument("--runs", type=Path, default=Path("runs"))
     report.add_argument("run_dir", type=Path)
@@ -46,7 +52,7 @@ def main(argv: list[str] | None = None, make_call: Callable[[], CallModel] = mak
         return 1
     if args.command == "check":
         return _check(cases)
-    return _run(args, cases, make_call)
+    return _run(args, cases, calls[args.via])
 
 
 def _check(cases: list[Case]) -> int:
@@ -100,6 +106,10 @@ def _run(args: argparse.Namespace, cases: list[Case], make_call: Callable[[], Ca
     print(f"{len(cases)} menus x {args.repeat} x {len(models)} models = {per_model * len(models)} calls, about "
           f"US${estimate:.2f} if a menu takes {ASSUMED_INPUT_TOKENS} input and {ASSUMED_OUTPUT_TOKENS} output tokens. "
           f"Stops at US${args.max_usd:.2f}.")
+    if args.via == "claude-code":
+        print("Those are API prices, only to compare: through Claude Code the run spends the limits of your Claude plan.")
+    else:
+        print("It is billed to your API key, not to a Claude plan.")
     if not args.yes:
         print("Nothing was sent. Add --yes to run it.")
         return 0
@@ -110,8 +120,9 @@ def _run(args: argparse.Namespace, cases: list[Case], make_call: Callable[[], Ca
     run_dir = args.runs / datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
     run_dir.mkdir(parents=True)
     manifest = {
+        "via": args.via, "client": claude_code.version() if args.via == "claude-code" else f"anthropic {anthropic.__version__}",
         "models": models, "repeat": args.repeat, "effort": args.effort, "prompt_version": PROMPT_VERSION,
-        "sdk": anthropic.__version__, "files": [case.golden.file for case in cases],
+        "files": [case.golden.file for case in cases],
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
@@ -127,6 +138,9 @@ def _run(args: argparse.Namespace, cases: list[Case], make_call: Callable[[], Ca
                 key = {"model": model, "file": case.golden.file, "repetition": repetition}
                 try:
                     attempt = extract(case, model, args.effort, call_model)
+                except ClaudeCodeUnavailable as error:
+                    print(f"Stopped: {error} ({run_dir})")
+                    return _report(run_dir, cases) or 1
                 except fatal as error:
                     print(f"Stopped: {error}")
                     return 1
@@ -160,7 +174,9 @@ def _report(run_dir: Path, cases: list[Case]) -> int:
     if not rows and not errors:
         print(f"No answers in {run_dir}.")
         return 1
-    text = render(collect(rows, errors, {case.golden.file: case.golden for case in cases}))
+    manifest = run_dir / "manifest.json"
+    via = json.loads(manifest.read_text(encoding="utf-8"))["via"] if manifest.exists() else "api"
+    text = render(collect(rows, errors, {case.golden.file: case.golden for case in cases}), via)
     (run_dir / "report.txt").write_text(text, encoding="utf-8")
     print(text)
     return 0

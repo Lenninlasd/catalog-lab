@@ -6,7 +6,7 @@ catalog goes to `alameda-dir` through an OpenSpec change.
 
 ## Setup
 
-Needs [uv](https://docs.astral.sh/uv/). Dependencies: `anthropic` (the model call, only in `extract.py`) and `pydantic`
+Needs [uv](https://docs.astral.sh/uv/). Dependencies: `anthropic` (the API call, only in `extract.py`) and `pydantic`
 (already a dependency of `anthropic`; the answer's JSON schema and its validation). Everything else is the standard library.
 
 ```sh
@@ -22,13 +22,29 @@ uv run catalog-lab check --data examples      # the invented example set, no cal
 2. Label each one in `golden/<name>.json`, **before** seeing any model answer.
 3. `uv run catalog-lab check` until it reports no problems.
 4. `uv run catalog-lab run --models haiku,sonnet,opus --repeat 3` shows the number of calls and an estimate. Nothing is sent
-   until you add `--yes`. `--max-usd` (10 by default) stops a run that costs more.
+   until you add `--yes`. `--max-usd` (10 by default) stops a run that costs more. Choose who pays with `--via` (below).
 5. Read the report. If a label was wrong, fix it and run `uv run catalog-lab report runs/<date>`: it scores the saved
    answers again, with no new calls.
 6. Time two things on three menus: typing the products from scratch, and correcting the best model's answer. If both
    take about as long, the idea does not work, however good the accuracy is.
 
-The API key stays in the shell, never in a file: `export ANTHROPIC_API_KEY=...`
+## Two ways to call
+
+| | `--via api` (default) | `--via claude-code` |
+|---|---|---|
+| Paid with | API credits, bought in the Claude Console | The limits of your Claude plan (Pro or higher) |
+| Needs | `export ANTHROPIC_API_KEY=...`, in the shell and never in a file | [Claude Code](https://claude.com/claude-code), logged in with the plan (`claude`, then `/login`) |
+| The report's cost | What was billed, without failed attempts | What it would have cost in the API |
+| Photos | Sent as they are | Compressed and reduced to 2000 px, so they can score lower |
+
+```sh
+uv run catalog-lab run --models haiku --via claude-code --yes
+uv run catalog-lab run --models haiku --via api --yes
+```
+
+`--via claude-code` ignores the API keys in the shell, and stops if Claude Code would bill a key or extra usage. When the
+plan reaches its limit the run stops too. It keeps the answers it has but cannot resume, so use few models and repetitions
+at a time. Compare models within one way, not across the two. The rest of the differences are in [SPEC.md](SPEC.md).
 
 ## Labels
 
@@ -93,4 +109,6 @@ It does not measure whether owners would use it, matching photos to products, or
 ## Privacy
 
 Menus belong to their owners and can hold personal phone numbers: ask first, and cover numbers that are not needed. A run
-sends the files to the Anthropic API. `menus/`, `golden/`, and `runs/` are in `.gitignore`. `examples/` is invented.
+sends the files to Anthropic. With a Claude plan they can be used for training if your account allows it: turn that off in
+[the privacy settings](https://claude.ai/settings/data-privacy-controls) before `--via claude-code`. `menus/`, `golden/`, and
+`runs/` are in `.gitignore`. `examples/` is invented.

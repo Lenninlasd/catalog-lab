@@ -1,4 +1,5 @@
-"""The only module that talks to a model. To use another way to call it, replace `make_client_call`."""
+"""Builds the request, calls the model, and classifies the answer. The call is a function, so it can be replaced:
+`make_client_call` uses the API, and `claude_code.py` uses a Claude plan."""
 
 import base64
 import time

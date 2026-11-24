@@ -128,11 +128,11 @@ def gates(result: ModelResult) -> list[tuple[str, str, bool]]:
     ]
 
 
-def render(results: list[ModelResult]) -> str:
-    return "\n".join(line for result in results for line in _render_model(result))
+def render(results: list[ModelResult], via: str = "api") -> str:
+    return "\n".join(line for result in results for line in _render_model(result, via))
 
 
-def _render_model(result: ModelResult) -> list[str]:
+def _render_model(result: ModelResult, via: str) -> list[str]:
     metrics = measure(result.regular)
     checks = gates(result)
     passed = all(ok for _, _, ok in checks)
@@ -166,7 +166,8 @@ def _render_model(result: ModelResult) -> list[str]:
 
     calls = sum(result.status.values())
     mean = sum(result.seconds) / len(result.seconds) if result.seconds else 0.0
-    lines.append(f"  calls {calls}, US${result.cost:.4f}, mean {mean:.1f} s (retries included), {dict(result.status)}")
+    cost = f"US${result.cost:.4f}" + (" at API prices, not billed" if via == "claude-code" else "")
+    lines.append(f"  calls {calls} via {via}, {cost}, mean {mean:.1f} s (retries included), {dict(result.status)}")
     if result.incomplete:
         lines.append(f"  not scored: {result.errors} failed, {result.status['truncated']} truncated, {result.unlabelled} without a label")
 
