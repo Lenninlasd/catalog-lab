@@ -1,6 +1,6 @@
 import unittest
 
-from catalog_lab.schema import Extraction, GoldenMenu, GoldenProduct, Product
+from catalog_lab.schema import Category, Extraction, GoldenCategory, GoldenMenu, GoldenProduct, Product
 from catalog_lab.score import normalize, price_warnings, score_menu
 
 
@@ -11,7 +11,23 @@ def product(name, price=None, variant=None, price_text=None, description=None):
 def score(golden, extracted, **menu):
     return score_menu(
         GoldenMenu(file="m.txt", kind="text", products=golden, **menu),
-        Extraction(is_menu=True, products=extracted),
+        Extraction(is_menu=True, categories=[Category(name=None, products=extracted)]),
+    )
+
+
+def score_groups(golden, extracted):
+    """The same with categories: {category: [(name, price)]}, where None is under no heading."""
+    return score_menu(
+        GoldenMenu(
+            file="m.txt", kind="text", products=[GoldenProduct(name=n, price=p) for n, p in golden.get(None, [])],
+            categories=[
+                GoldenCategory(name=category, products=[GoldenProduct(name=n, price=p) for n, p in products])
+                for category, products in golden.items() if category
+            ],
+        ),
+        Extraction(is_menu=True, categories=[
+            Category(name=category, products=[product(n, p) for n, p in products]) for category, products in extracted.items()
+        ]),
     )
 
 
@@ -53,6 +69,42 @@ class PairingTest(unittest.TestCase):
     def test_one_answer_is_used_once(self):
         result = score([GoldenProduct(name="Jugo", variant="a"), GoldenProduct(name="Jugo", variant="b")], [product("Jugo", variant="a")])
         self.assertEqual((len(result.pairs), len(result.missed)), (1, 1))
+
+
+class CategoryTest(unittest.TestCase):
+    def categories(self, golden, extracted):
+        return [pair.category for pair in score_groups(golden, extracted).pairs]
+
+    def test_every_category_outcome(self):
+        for expected, actual, outcome in [
+            ("Bebidas Frías", "BEBIDAS FRIAS", "correct"), ("Bebidas / Frías", "Bebidas: frías", "correct"),
+            ("Bebidas Frías", "Bebidas", "wrong"), ("Bebidas Frías", None, "wrong"), (None, "Bebidas Frías", "wrong"), (None, None, "none"),
+        ]:
+            with self.subTest(expected=expected, actual=actual):
+                self.assertEqual(self.categories({expected: [("Limonada", 8000)]}, {actual: [("Limonada", 8000)]}), [outcome])
+
+    def test_the_same_name_in_two_categories_pairs_with_its_own(self):
+        golden = {"Bebidas frías": [("Café", 6000)], "Bebidas calientes": [("Café", 4000)]}
+        result = score_groups(golden, {"Bebidas calientes": [("Café", 4000)], "Bebidas frías": [("Café", 6000)]})
+        self.assertEqual([(pair.category, pair.price) for pair in result.pairs], [("correct", "correct")] * 2)
+
+    def test_a_missing_product_is_the_one_of_its_category(self):
+        golden = {"Bebidas frías": [("Café", 6000)], "Bebidas calientes": [("Café", 4000)]}
+        result = score_groups(golden, {"Bebidas calientes": [("Café", 4000)]})
+        self.assertEqual([item.category for item in result.missed], ["Bebidas frías"])
+
+    def test_a_wrong_category_does_not_hide_as_a_missing_product(self):
+        result = score_groups({"Postres": [("Brownie", 5000)]}, {"Adicionales": [("Brownie", 5000)]})
+        self.assertEqual((len(result.pairs), result.missed, result.invented), (1, [], []))
+
+    def test_the_name_counts_more_than_the_category(self):
+        golden = {"Postres": [("Brownie con helado", 9000)], "Adicionales": [("Helado", 3000)]}
+        result = score_groups(golden, {"Adicionales": [("Brownie con helado", 9000)], "Postres": [("Helado", 3000)]})
+        self.assertEqual([(pair.golden.name, pair.extracted.name) for pair in result.pairs], [("Brownie con helado",) * 2, ("Helado",) * 2])
+
+    def test_a_category_written_in_the_name_is_a_name_error(self):
+        pair = score_groups({"Jugos": [("Lulo", 6000)]}, {"Jugos": [("Jugos lulo", 6000)]}).pairs[0]
+        self.assertEqual((pair.category, pair.name_ok), ("correct", False))
 
 
 class PriceOutcomeTest(unittest.TestCase):

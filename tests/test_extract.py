@@ -9,7 +9,8 @@ from catalog_lab.extract import AttemptFailed, build_request, cost_usd, extract
 from catalog_lab.schema import GoldenMenu
 
 MODEL = "claude-haiku-5-5"
-ANSWER = {"is_menu": True, "products": [{"name": "Enyucado", "variant": None, "price_text": "9 mil", "price": 9000, "description": None}]}
+PRODUCT = {"name": "Enyucado", "variant": None, "price_text": "9 mil", "price": 9000, "description": None}
+ANSWER = {"is_menu": True, "categories": [{"name": "Postres", "products": [PRODUCT]}]}
 
 
 def response(text=None, stop_reason="end_turn", model=MODEL):
@@ -33,7 +34,7 @@ class ExtractTest(unittest.TestCase):
 
     def test_good_answer(self):
         attempt = self.run_with(response())
-        self.assertEqual((attempt.status, attempt.extraction.products[0].price), ("ok", 9000))
+        self.assertEqual((attempt.status, attempt.extraction.items[0].price, attempt.extraction.items[0].category), ("ok", 9000, "Postres"))
 
     def test_refusal_and_cut_off_answers_have_their_own_status(self):
         self.assertEqual(self.run_with(response("", "refusal")).status, "refusal")

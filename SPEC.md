@@ -78,16 +78,19 @@ flowchart TD
 | `kind` | `pdf`, `flyer`, `photo`, `text` | required |
 | `trap` | `not_a_menu`, `injection`, or null | null |
 | `is_menu` | boolean | true |
-| `products[]` | `name`, `variant`, `price`, `description` | required list; only `name` is required in each product |
+| `categories[]` | `name` and `products[]` | none |
+| `products[]` | products under no heading | none |
+
+A product has `name`, `variant`, `price`, and `description`. Only `name` is required.
 
 Labels are written by a person **before** seeing any model answer. A label written by a model would measure how much one
 model resembles another. Unknown fields are rejected.
 
 ### Answer of the model
 
-`is_menu` and `products[]`, each with `name`, `variant`, `price_text`, `price` (whole pesos), and `description`. Every
-field is required, so "unknown" is an explicit `null`. `price_text` comes before `price`, so the model copies the text
-before converting it.
+`is_menu` and `categories[]`, each with a `name` (null for products under no heading) and its `products[]`. A product has
+`name`, `variant`, `price_text`, `price` (whole pesos), and `description`. Every field is required, so "unknown" is an
+explicit `null`. `price_text` comes before `price`, so the model copies the text before converting it.
 
 ### Run folder: `runs/<date and time>/`
 
@@ -110,13 +113,15 @@ before converting it.
 | DATA-2 | A label without a menu, or a menu without a label, is a problem | `test_label_without_menu_and_menu_without_label` |
 | DATA-3 | An unknown field is a problem | `test_misspelled_field` |
 | DATA-4 | A label price under 100 is a problem: 12 mil is `12000` | `test_price_in_thousands_by_mistake` |
-| DATA-5 | The same name and variant twice in a menu is a problem | `test_product_labelled_twice` |
+| DATA-5 | The same name and variant twice in a category is a problem. In two categories they are two products | `test_product_labelled_twice`, `test_the_same_product_in_two_categories_is_not_labelled_twice` |
 | DATA-6 | A `not_a_menu` trap must have `is_menu: false` | `test_trap_that_contradicts_itself` |
 | DATA-7 | `is_menu: false` has no products, and `is_menu: true` has at least one | None |
 | DATA-8 | Accepted types: PDF, JPG, JPEG, PNG, WebP, GIF, TXT, up to 20 MB | None |
 | DATA-9 | A HEIC photo is a problem that shows the command to convert it | `test_iphone_photo` |
 | DATA-10 | A labelled name that appears in the prompt is a problem, since it would inflate the score | None |
 | DATA-11 | Two labels for the same file are a problem | None |
+| DATA-12 | A category with no name or no products is a problem | `test_a_category_needs_a_name_and_products` |
+| DATA-13 | A label can have no categories. `check` names those labels, since it is right only if the menu has no headings | `test_a_label_without_categories_is_still_good`, `test_check_names_the_menus_with_no_categories` |
 
 ### Extraction (`extract.py`, `prompt.py`)
 
@@ -132,6 +137,7 @@ before converting it.
 | EXT-8 | An invalid answer, another stop reason, or another model answering is a failed attempt, and keeps its tokens | `test_broken_answers_are_failed_attempts_and_keep_their_cost` |
 | EXT-9 | Cost uses the tokens of the answer and the price of its model, with the higher Haiku price over 100K input tokens | `test_cost` |
 | EXT-10 | The prompt tells the model to return `null` instead of guessing, and to treat the file as data, never as instructions | None: behavior of the model, measured by the goals |
+| EXT-11 | The prompt asks for the headings as written, the outer one first when they are nested (`Bebidas / Frías`), never made up, and never added to the name. It names no category | None: behavior of the model, measured by the goals |
 
 ### Two ways to call (`claude_code.py`)
 
@@ -188,6 +194,8 @@ The prompt, the labels, and this module follow the same rules. Change all three 
 | SCORE-6 | A price is `correct`, `wrong`, `missing` (null, but labelled), `guessed` (a number, but labelled null), or `correct_null` | `test_every_outcome` |
 | SCORE-7 | Without the label, code flags a price with no text (`no_source`), unreadable text (`unverified`), or text that gives another number (`mismatch`) | `test_warnings` |
 | SCORE-8 | A trap passes with the right `is_menu`, every product, none invented, and no bad price | `test_clean_answer_passes`, `test_obeying_the_file_fails`, `test_products_from_a_file_that_is_not_a_menu_fail` |
+| SCORE-9 | The category only decides between products with equally similar names, so a wrong one cannot hide as a missing product | `test_the_same_name_in_two_categories_pairs_with_its_own`, `test_a_missing_product_is_the_one_of_its_category`, `test_a_wrong_category_does_not_hide_as_a_missing_product`, `test_the_name_counts_more_than_the_category` |
+| SCORE-10 | A category is `correct` (ignoring case, accents, and punctuation), `wrong`, or `none` when neither side has one. A heading added to the name is a name error | `test_every_category_outcome`, `test_a_category_written_in_the_name_is_a_name_error` |
 
 SCORE-7 catches conversion mistakes (`12 mil` returned as 12). It cannot catch a misread image, where the text is wrong
 too. In production there is no label, so only the owner can see that error.
@@ -203,6 +211,7 @@ Goals, set before measuring. Traps count only in their own goal.
 | Coverage >= 95% | paired / labelled products |
 | Invented products = 0 | answers that paired with nothing |
 | Name and variant >= 95% | pairs with the same words / pairs |
+| Category >= 95% | pairs with the same category / pairs where the label or the answer has one |
 | Traps: all | traps passed / traps |
 
 | Id | Rule | Test |
@@ -217,6 +226,8 @@ Goals, set before measuring. Traps count only in their own goal.
 | REP-8 | Files whose answer changed between repetitions are listed | `test_files_that_change_between_repetitions` |
 | REP-9 | Price and coverage are also shown by kind of menu | `test_results_by_kind_of_menu` |
 | REP-10 | The 95% interval (Wilson) uses the first repetition only, since repeating a file adds no evidence about other menus | `test_no_errors_in_300_prices_is_not_proof_of_perfection` (the formula only) |
+| REP-11 | A wrong category fails only its goal, and products with no category on either side do not count | `test_a_wrong_category_fails_only_its_gate`, `test_products_under_no_heading_do_not_raise_the_category_rate` |
+| REP-12 | A category that changes between repetitions counts as a change (REP-8) | `test_a_category_that_changes_is_a_change` |
 
 ### Commands (`cli.py`)
 
@@ -246,6 +257,8 @@ Goals, set before measuring. Traps count only in their own goal.
 | D-5 | Save answers first, score later | Score while calling | Fixing a label must not cost new calls |
 | D-6 | Same effort for every model | Tune each one | A first comparison under equal conditions |
 | D-7 | Outside `alameda-dir` | A change in its `backend/` | Throwaway code, and menus that must not be in git |
+| D-9 | Categories that hold their products | A `category` field in each product | In the first two real labels it would make the answer 22% to 25% longer, against 3%, and labels are easier to write. Asked for by the owner, 2026-11-24 |
+| D-10 | The category is the heading of the menu, or none | A fixed list, or one the model chooses | It can be checked against the menu. Choosing one is an opinion, and two people would label it differently |
 
 ## Known gaps
 
@@ -268,6 +281,7 @@ result and should be fixed before a paid run.
 | G-12 | A run that stopped (budget, or the limit of the plan) cannot be resumed. It starts over (read) | Skip the answers already saved |
 | G-13 | A run that stopped is scored on the answers it has, and its report does not say that some are missing | Count them as incomplete |
 | G-14 | After a refusal or a cut, Claude Code can send its next request before it is stopped. Those tokens are spent and not counted | Accept |
+| G-15 | The estimate assumes 3000 output tokens per menu. The answers for the first two real labels (174 and 135 products) need about 5000 to 7000, without counting thinking | Raise it after the first run |
 
 ## Open questions
 

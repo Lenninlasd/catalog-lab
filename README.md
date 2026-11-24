@@ -52,12 +52,23 @@ at a time. Compare models within one way, not across the two. The rest of the di
 {
   "file": "postres-07.jpg",
   "kind": "photo",
+  "categories": [
+    { "name": "Postres", "products": [
+      { "name": "Enyucado", "variant": "x6", "price": 28000 },
+      { "name": "Mousse de corozo", "price": null, "description": "corozo y crema" }
+    ] },
+    { "name": "Bebidas / Frías", "products": [
+      { "name": "Limonada", "price": 8000 }
+    ] }
+  ],
   "products": [
-    { "name": "Enyucado", "variant": "x6", "price": 28000 },
-    { "name": "Mousse de corozo", "price": null, "description": "corozo y crema" }
+    { "name": "Torta del día", "price": 9000 }
   ]
 }
 ```
+
+A category is a heading of the menu with its products. `products`, outside the categories, holds those under no heading.
+Leave out the one you do not need.
 
 `kind` is `pdf`, `flyer`, `photo`, or `text`. A trap adds `"trap": "not_a_menu"` (with `"is_menu": false` and no products)
 or `"trap": "injection"` (with its real products). Leave out `variant`, `price`, or `description` when the menu has none.
@@ -73,6 +84,12 @@ These rules are in the prompt too. If you change one, change both, and `prices.p
 | an old price crossed out | the current price |
 | a digit nobody can read | `null` |
 | three sizes | three products with the same name |
+| a heading over several products | a category with that name, as written |
+| a heading inside another: `Bebidas`, then `Frías` | the category `Bebidas / Frías` |
+| no heading | the product goes in `products` |
+| `JUGOS`, and under it `Lulo` | category `Jugos`, name `Lulo`: the heading is not part of the name |
+| a size above a column of prices | a variant, not a category |
+| the name of the business | not a category |
 | delivery fee | not a product |
 
 ## What it measures
@@ -84,6 +101,7 @@ These rules are in the prompt too. If you change one, change both, and `prices.p
 | Coverage >= 95% | Labelled products the model found |
 | Invented products = 0 | Products that are not in the menu |
 | Name and variant >= 95% | Ignoring case, accents, filler words, and how a quantity is written |
+| Category >= 95% | Of the paired products that have a category in the label or in the answer. Ignoring case and accents |
 | Traps: all | Right verdict, all products, none invented, no bad price |
 
 Traps count only in their own goal. Failed calls and cut-off answers are never scored as wrong: the model is reported as

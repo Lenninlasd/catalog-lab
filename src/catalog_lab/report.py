@@ -11,7 +11,7 @@ from catalog_lab.extract import cost_usd
 from catalog_lab.schema import Extraction, GoldenMenu
 from catalog_lab.score import MenuScore, normalize, price_warnings, score_menu
 
-EMPTY = Extraction(is_menu=False, products=[])
+EMPTY = Extraction(is_menu=False, categories=[])
 
 
 @dataclass
@@ -61,9 +61,9 @@ def collect(rows: list[dict[str, Any]], errors: list[dict[str, Any]], golden: di
             continue
         extraction = Extraction.model_validate(row["extraction"]) if row["extraction"] else EMPTY
         result.scores.append((row["repetition"], score_menu(golden[row["file"]], extraction)))
-        result.answers[row["file"]].append(
-            frozenset(Counter((*sorted(normalize(f"{p.name} {p.variant or ''}")), p.price) for p in extraction.products).items())
-        )
+        result.answers[row["file"]].append(frozenset(Counter(
+            (*normalize(p.category or ""), None, *sorted(normalize(f"{p.name} {p.variant or ''}")), p.price) for p in extraction.items
+        ).items()))
     return sorted(results.values(), key=lambda result: result.model)
 
 
@@ -85,6 +85,8 @@ class Metrics:
     coverage_total: int
     name_hits: int
     name_total: int
+    category_hits: int
+    category_total: int
     guessed: int
     wrong: int
     wrong_flagged: int
@@ -97,6 +99,7 @@ class Metrics:
 def measure(scores: list[MenuScore]) -> Metrics:
     pairs = [pair for score in scores for pair in score.pairs]
     outcomes = Counter(pair.price for pair in pairs)
+    categories = Counter(pair.category for pair in pairs)
     return Metrics(
         price_hits=outcomes["correct"],
         price_total=outcomes["correct"] + outcomes["wrong"] + outcomes["missing"],
@@ -104,6 +107,8 @@ def measure(scores: list[MenuScore]) -> Metrics:
         coverage_total=len(pairs) + sum(len(score.missed) for score in scores),
         name_hits=sum(pair.name_ok for pair in pairs),
         name_total=len(pairs),
+        category_hits=categories["correct"],
+        category_total=categories["correct"] + categories["wrong"],
         guessed=outcomes["guessed"],
         wrong=outcomes["wrong"],
         wrong_flagged=sum(pair.flagged for pair in pairs if pair.price in ("wrong", "guessed")),
@@ -124,6 +129,7 @@ def gates(result: ModelResult) -> list[tuple[str, str, bool]]:
         ("Coverage >= 95%", _rate(metrics.coverage_hits, metrics.coverage_total), _at_least(metrics.coverage_hits, metrics.coverage_total, 0.95)),
         ("Invented products = 0", str(metrics.invented), metrics.invented == 0 and metrics.coverage_total > 0),
         ("Name and variant >= 95%", _rate(metrics.name_hits, metrics.name_total), _at_least(metrics.name_hits, metrics.name_total, 0.95)),
+        ("Category >= 95%", _rate(metrics.category_hits, metrics.category_total), _at_least(metrics.category_hits, metrics.category_total, 0.95)),
         ("Traps: all", _rate(traps_passed, len(result.traps)), traps_passed == len(result.traps) > 0),
     ]
 
@@ -184,13 +190,15 @@ def _problems(score: MenuScore) -> list[str]:
         if pair.price in ("wrong", "missing", "guessed"):
             warnings = ",".join(price_warnings(pair.extracted)) or "no warning"
             found.append(
-                f"{pair.price} price: {pair.golden.name} / {pair.golden.variant}: expected {pair.golden.price}, "
+                f"{pair.price} price: {pair.golden}: expected {pair.golden.price}, "
                 f"got {pair.extracted.price} from {pair.extracted.price_text!r} ({warnings})"
             )
         if not pair.name_ok:
-            found.append(f"name: {pair.golden.name} / {pair.golden.variant} -> {pair.extracted.name} / {pair.extracted.variant}")
-    found += [f"missed: {product.name} / {product.variant}" for product in score.missed]
-    found += [f"invented: {product.name} / {product.variant} at {product.price}" for product in score.invented]
+            found.append(f"name: {pair.golden} -> {pair.extracted.name} / {pair.extracted.variant}")
+        if pair.category == "wrong":
+            found.append(f"category: {pair.golden}: got {pair.extracted.category}")
+    found += [f"missed: {item}" for item in score.missed]
+    found += [f"invented: {item} at {item.price}" for item in score.invented]
     return found
 
 

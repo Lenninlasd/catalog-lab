@@ -75,24 +75,30 @@ def _golden_problems(golden: GoldenMenu) -> list[str]:
     problems: list[str] = []
     if golden.trap == "not_a_menu" and golden.is_menu:
         problems.append('a "not_a_menu" trap must have "is_menu": false')
-    if not golden.is_menu and golden.products:
+    if not golden.is_menu and golden.items:
         problems.append('"is_menu" is false, but there are products')
-    if golden.is_menu and not golden.products:
+    if golden.is_menu and not golden.items:
         problems.append('"is_menu" is true, but there are no products')
+    for category in golden.categories:
+        if not normalize(category.name):
+            problems.append("a category has an empty name")
+        if not category.products:
+            problems.append(f"{category.name}: a category with no products")
 
-    seen: set[tuple[str, ...]] = set()
+    seen: set[tuple[tuple[str, ...], ...]] = set()
     prompt = " ".join(normalize(SYSTEM_PROMPT))
-    for product in golden.products:
-        label = f"{product.name} / {product.variant}"
-        tokens = normalize(f"{product.name} {product.variant or ''}")
+    for product in golden.items:
+        label = str(product)
+        # The same name in two categories is two products: a coffee can be a hot drink and a cold one.
+        identity = tuple(normalize(product.category or "")), tuple(sorted(normalize(f"{product.name} {product.variant or ''}")))
         if not normalize(product.name):
             problems.append("a product has an empty name")
             continue
         if product.price is not None and product.price < 100:
             problems.append(f"{label}: price {product.price} is in whole pesos? 12 mil is 12000")
-        if tuple(sorted(tokens)) in seen:
+        if identity in seen:
             problems.append(f"{label}: labelled twice")
-        seen.add(tuple(sorted(tokens)))
+        seen.add(identity)
         if f" {' '.join(normalize(product.name))} " in f" {prompt} ":
             problems.append(f"{label}: the name appears in the prompt, which would inflate the score")
     return problems

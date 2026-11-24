@@ -12,7 +12,8 @@ from catalog_lab.extract import AttemptFailed, build_request, extract
 from catalog_lab.schema import GoldenMenu
 
 MODEL = "claude-haiku-5-5"
-ANSWER = {"is_menu": True, "products": [{"name": "Enyucado", "variant": None, "price_text": "9 mil", "price": 9000, "description": None}]}
+PRODUCT = {"name": "Enyucado", "variant": None, "price_text": "9 mil", "price": 9000, "description": None}
+ANSWER = {"is_menu": True, "categories": [{"name": "Postres", "products": [PRODUCT]}]}
 
 
 def init(source="none"):
@@ -128,7 +129,7 @@ class CallTest(unittest.TestCase):
 
     def test_it_gives_what_extract_needs(self):
         attempt = self.extract()
-        self.assertEqual((attempt.status, attempt.served_model, attempt.extraction.products[0].price), ("ok", MODEL, 9000))
+        self.assertEqual((attempt.status, attempt.served_model, attempt.extraction.items[0].price), ("ok", MODEL, 9000))
         self.assertTrue(self.process.stopped)
 
     def test_another_model_answering_is_a_failed_attempt(self):

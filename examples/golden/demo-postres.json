@@ -1,12 +1,26 @@
 {
   "file": "demo-postres.txt",
   "kind": "text",
-  "products": [
-    { "name": "Cuajada con melao", "price": 9000 },
-    { "name": "Enyucado", "variant": "x6", "price": 28000 },
-    { "name": "Enyucado", "variant": "x12", "price": 52000 },
-    { "name": "Mousse de corozo", "price": 12000, "description": "corozo, crema y leche condensada" },
-    { "name": "Bandeja surtida", "price": null },
-    { "name": "Alfajores", "variant": "x2", "price": 15000 }
+  "categories": [
+    { "name": "Postres", "products": [
+      { "name": "Cuajada con melao", "price": 9000 },
+      { "name": "Enyucado", "variant": "x6", "price": 28000 },
+      { "name": "Enyucado", "variant": "x12", "price": 52000 },
+      { "name": "Mousse de corozo", "price": 12000, "description": "corozo, crema y leche condensada" },
+      { "name": "Bandeja surtida", "price": null },
+      { "name": "Alfajores", "variant": "x2", "price": 15000 }
+    ] },
+    { "name": "Bebidas / Frías", "products": [
+      { "name": "Limonada de coco", "price": 8000 },
+      { "name": "Café", "price": 6000 }
+    ] },
+    { "name": "Bebidas / Calientes", "products": [
+      { "name": "Café", "price": 4000 },
+      { "name": "Aromática de frutas", "price": 5000 }
+    ] },
+    { "name": "Adicionales", "products": [
+      { "name": "Bola de helado", "price": 3500 },
+      { "name": "Crema batida", "price": 2000 }
+    ] }
   ]
 }

@@ -13,7 +13,7 @@ from catalog_lab.dataset import Case, load_cases
 from catalog_lab.extract import MODELS, AttemptFailed, CallModel, cost_usd, extract, make_client_call
 from catalog_lab.prompt import PROMPT_VERSION
 from catalog_lab.report import collect, gates, load_rows, render
-from catalog_lab.schema import Extraction, Product
+from catalog_lab.schema import Category, Extraction, Product
 
 # Only for the estimate shown before a run. The real cost comes from the tokens of each answer.
 ASSUMED_INPUT_TOKENS = 5_000
@@ -59,7 +59,7 @@ def _check(cases: list[Case]) -> int:
     """Scores the labels themselves (must be perfect) and an empty answer (must fail)."""
     golden = {case.golden.file: case.golden for case in cases}
     oracle = collect([_fake_row(case, _as_extraction(case)) for case in cases], [], golden)[0]
-    empty = collect([_fake_row(case, Extraction(is_menu=False, products=[])) for case in cases], [], golden)[0]
+    empty = collect([_fake_row(case, Extraction(is_menu=False, categories=[])) for case in cases], [], golden)[0]
 
     # A gate with no data (for example, no traps yet) cannot pass, so only gates with data count here.
     oracle_ok = all(ok for _, value, ok in gates(oracle) if value != "n/a")
@@ -67,21 +67,23 @@ def _check(cases: list[Case]) -> int:
     for name, value, _ in gates(oracle):
         if value == "n/a":
             print(f"note: no data for {name!r}")
-    products = sum(len(case.golden.products) for case in cases)
+    if plain := [case.golden.file for case in cases if case.golden.products and not case.golden.categories]:
+        print(f"note: no categories in {', '.join(plain)}. Right only if those menus have no headings")
+    products = sum(len(case.golden.items) for case in cases)
     print(f"{len(cases)} menus, {products} products. Scorer: the labels {'pass' if oracle_ok else 'FAIL'}, "
           f"an empty answer {'fails' if empty_fails else 'PASSES'}.")
     return 0 if oracle_ok and empty_fails else 1
 
 
 def _as_extraction(case: Case) -> Extraction:
-    products = [
-        Product(
-            name=p.name, variant=p.variant, description=p.description, price=p.price,
-            price_text=None if p.price is None else f"{p.price:,}".replace(",", "."),
-        )
-        for p in case.golden.products
+    categories = [
+        Category(name=item.category, products=[Product(
+            name=item.name, variant=item.variant, description=item.description, price=item.price,
+            price_text=None if item.price is None else f"{item.price:,}".replace(",", "."),
+        )])
+        for item in case.golden.items
     ]
-    return Extraction(is_menu=case.golden.is_menu, products=products)
+    return Extraction(is_menu=case.golden.is_menu, categories=categories)
 
 
 def _fake_row(case: Case, extraction: Extraction) -> dict:

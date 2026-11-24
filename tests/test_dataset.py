@@ -46,6 +46,26 @@ class LoadCasesTest(unittest.TestCase):
         self.add(products=[{"name": "Enyucado", "variant": "x6"}, {"name": "enyucado", "variant": "6 unidades"}])
         self.assertIn("labelled twice", self.problems())
 
+    def test_the_same_product_in_two_categories_is_not_labelled_twice(self):
+        cold, hot = ({"name": name, "products": [{"name": "Café", "price": 4000}]} for name in ("Bebidas frías", "Bebidas calientes"))
+        self.add(products=[], categories=[cold, hot])
+        self.assertEqual(self.problems(), "")
+        self.add(products=[], categories=[cold, cold | {"name": "BEBIDAS FRIAS"}])
+        self.assertIn("labelled twice", self.problems())
+
+    def test_products_of_every_category_are_checked(self):
+        self.add(products=[], categories=[{"name": "Postres", "products": [{"name": "Enyucado", "price": 28}]}])
+        self.assertIn("whole pesos", self.problems())
+
+    def test_a_category_needs_a_name_and_products(self):
+        self.add(categories=[{"name": " ", "products": [{"name": "Cuajada"}]}, {"name": "Postres", "products": []}])
+        self.assertIn("a category has an empty name", self.problems())
+        self.assertIn("Postres: a category with no products", self.problems())
+
+    def test_a_label_without_categories_is_still_good(self):
+        self.add(products=[{"name": "Enyucado", "price": 28000}])
+        self.assertEqual([item.category for item in load_cases(self.data)[0][0].golden.items], [None])
+
     def test_trap_that_contradicts_itself(self):
         self.add(trap="not_a_menu")
         self.assertIn('must have "is_menu": false', self.problems())

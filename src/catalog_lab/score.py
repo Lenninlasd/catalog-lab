@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from catalog_lab.prices import parse_cop
-from catalog_lab.schema import Extraction, GoldenMenu, GoldenProduct, Product
+from catalog_lab.schema import Extraction, GoldenMenu, Item
 
 # "sin" is not here: with and without an ingredient are different products.
 _STOPWORDS = {"de", "del", "la", "el", "los", "las", "con", "y", "en"}
@@ -21,6 +21,7 @@ _QUANTITIES = (
 _MIN_SIMILARITY = 0.6
 
 PriceOutcome = Literal["correct", "wrong", "missing", "guessed", "correct_null"]
+CategoryOutcome = Literal["correct", "wrong", "none"]
 
 
 def normalize(text: str) -> list[str]:
@@ -34,7 +35,7 @@ def normalize(text: str) -> list[str]:
     return [word for word in words if word not in _STOPWORDS] or words
 
 
-def price_warnings(product: Product) -> list[str]:
+def price_warnings(product: Item) -> list[str]:
     """What code alone can see is doubtful about a price. In the product, these ask the owner to look."""
     if product.price is None:
         return []
@@ -48,8 +49,8 @@ def price_warnings(product: Product) -> list[str]:
 
 @dataclass(frozen=True)
 class Pair:
-    golden: GoldenProduct
-    extracted: Product
+    golden: Item
+    extracted: Item
 
     @property
     def price(self) -> PriceOutcome:
@@ -58,6 +59,13 @@ class Pair:
         if self.extracted.price is None:
             return "missing"
         return "correct" if self.extracted.price == self.golden.price else "wrong"
+
+    @property
+    def category(self) -> CategoryOutcome:
+        expected, actual = normalize(self.golden.category or ""), normalize(self.extracted.category or "")
+        if not expected and not actual:
+            return "none"
+        return "correct" if sorted(expected) == sorted(actual) else "wrong"
 
     @property
     def flagged(self) -> bool:
@@ -77,8 +85,8 @@ class MenuScore:
     golden: GoldenMenu
     is_menu_ok: bool
     pairs: list[Pair] = field(default_factory=list)
-    missed: list[GoldenProduct] = field(default_factory=list)
-    invented: list[Product] = field(default_factory=list)
+    missed: list[Item] = field(default_factory=list)
+    invented: list[Item] = field(default_factory=list)
 
     @property
     def clean(self) -> bool:
@@ -88,17 +96,20 @@ class MenuScore:
 
 
 def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
+    expected_items, actual_items = golden.items, extraction.items
     candidates = []
-    for g_index, expected in enumerate(golden.products):
-        for e_index, actual in enumerate(extraction.products):
+    for g_index, expected in enumerate(expected_items):
+        for e_index, actual in enumerate(actual_items):
             full = _dice(_tokens(expected), _tokens(actual))
             name = _dice(normalize(expected.name), normalize(actual.name))
             if max(full, name) >= _MIN_SIMILARITY:
-                candidates.append((-(full + name), g_index, e_index))
+                # The category only decides between equal names, so a wrong one cannot hide as a missing product.
+                category = _dice(normalize(expected.category or ""), normalize(actual.category or ""))
+                candidates.append((-(full + name), -category, g_index, e_index))
 
     paired: dict[int, int] = {}
     used: set[int] = set()
-    for _, g_index, e_index in sorted(candidates):
+    for _, _, g_index, e_index in sorted(candidates):
         if g_index not in paired and e_index not in used:
             paired[g_index] = e_index
             used.add(e_index)
@@ -106,13 +117,13 @@ def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
     return MenuScore(
         golden=golden,
         is_menu_ok=golden.is_menu == extraction.is_menu,
-        pairs=[Pair(golden.products[g], extraction.products[e]) for g, e in sorted(paired.items())],
-        missed=[product for i, product in enumerate(golden.products) if i not in paired],
-        invented=[product for i, product in enumerate(extraction.products) if i not in used],
+        pairs=[Pair(expected_items[g], actual_items[e]) for g, e in sorted(paired.items())],
+        missed=[item for i, item in enumerate(expected_items) if i not in paired],
+        invented=[item for i, item in enumerate(actual_items) if i not in used],
     )
 
 
-def _tokens(product: GoldenProduct | Product) -> list[str]:
+def _tokens(product: Item) -> list[str]:
     return normalize(f"{product.name} {product.variant or ''}")
 
 

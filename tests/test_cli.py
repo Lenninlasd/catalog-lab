@@ -22,7 +22,7 @@ class CliTest(unittest.TestCase):
 
     def call(self, **request):
         self.calls.append(request)
-        answer = {"is_menu": True, "products": []}
+        answer = {"is_menu": True, "categories": []}
         return SimpleNamespace(
             model=request["model"], stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(answer))],
             usage=SimpleNamespace(input_tokens=100_000, output_tokens=0),
@@ -42,6 +42,12 @@ class CliTest(unittest.TestCase):
 
     def test_check_passes_on_the_examples(self):
         self.assertEqual(self.main("check")[0], 0)
+
+    def test_check_names_the_menus_with_no_categories(self):
+        output = self.main("check")[1]
+        self.assertIn("no categories in demo-inyeccion.txt", output)
+        self.assertNotIn("demo-postres.txt", output)
+        self.assertNotIn("demo-trampa.txt", output)
 
     def test_without_yes_nothing_is_called(self):
         code, output = self.run_cli("--models", "haiku,opus")
