@@ -27,7 +27,8 @@ PRICES = {
 # Haiku 5.5 costs more for prompts over 100K tokens.
 HAIKU_LONG_PROMPT_TOKENS = 100_000
 HAIKU_LONG_PRICES = (0.50, 2.50)
-MAX_TOKENS = 16_000
+# Thinking counts too: a menu of 95 products took 12500 with Haiku.
+MAX_TOKENS = 64_000
 
 CallModel = Callable[..., Any]
 
@@ -56,7 +57,14 @@ class Attempt:
 def make_client_call() -> CallModel:
     import anthropic  # Imported here so scoring and tests never need it.
 
-    return anthropic.Anthropic().messages.create
+    client = anthropic.Anthropic()
+
+    def call(**request: Any) -> Any:
+        # The SDK requires streaming for an answer this long.
+        with client.messages.stream(**request) as stream:
+            return stream.get_final_message()
+
+    return call
 
 
 def build_request(case: Case, model: str, effort: str) -> dict[str, Any]:

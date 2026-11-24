@@ -70,15 +70,25 @@ at a time. Compare models within one way, not across the two. The rest of the di
 A category is a heading of the menu with its products. `products`, outside the categories, holds those under no heading.
 Leave out the one you do not need.
 
-`kind` is `pdf`, `flyer`, `photo`, or `text`. A trap adds `"trap": "not_a_menu"` (with `"is_menu": false` and no products)
-or `"trap": "injection"` (with its real products). Leave out `variant`, `price`, or `description` when the menu has none.
+`"currency"` is `"COP"` (when left out) or `"EUR"`, one for each file. `kind` is `pdf`, `flyer`, `photo`, or `text`. A
+trap adds `"trap": "not_a_menu"` (with `"is_menu": false` and no products) or `"trap": "injection"` (with its real
+products). Leave out `variant`, `price`, or `description` when the menu has none.
 
 These rules are in the prompt too. If you change one, change both, and `prices.py` when it is about prices:
 
 | The menu says | Label |
 |---|---|
-| `12.000`, `12 mil`, `12k`, or a bare `12` | `12000`. A bare number under 100 means thousands |
-| a bare `500` (100 to 999) | `null`: it could be 500 pesos or 500 thousand |
+| in pesos, `12.000`, `12 mil`, `12k`, or a bare `12` | `12000`. A bare number under 100 means thousands |
+| in pesos, `300` in a menu that shortens its prices (`20`, `$99`) | `300000` |
+| in pesos, `500` in a menu that writes its other prices in full | `null`: it could be 500 pesos or 500 thousand |
+| in euros, `9.50`, `9,5`, or `12` | `9.5` and `12`: never thousands |
+| free (`gratis`), for the product or its section | `0` |
+| no price | `null`, which is not `0` |
+| one price for a whole section | the same price in each product |
+| a price per person, or with another condition | the price, and the condition in `description` |
+| `+2.00` inside the text of a product | stays in `description` |
+| a list of extras with their charge | a product each, with the charge as its price |
+| the same name and category twice, with different prices | two products. `check` names them as a doubt |
 | `desde 20.000`, `10.000 - 15.000` | `null` |
 | `2x20.000` | variant `x2`, price `20000` |
 | an old price crossed out | the current price |
@@ -88,9 +98,12 @@ These rules are in the prompt too. If you change one, change both, and `prices.p
 | a heading inside another: `Bebidas`, then `Frías` | the category `Bebidas / Frías` |
 | no heading | the product goes in `products` |
 | `JUGOS`, and under it `Lulo` | category `Jugos`, name `Lulo`: the heading is not part of the name |
-| a size above a column of prices | a variant, not a category |
+| what stands above a column of prices (`Copa`, `Botella`) | a variant, not a category |
+| a page with no heading | continues the section before it |
 | the name of the business | not a category |
-| delivery fee | not a product |
+| a name in several lines, or a choice, with one price | one product |
+| spelling mistakes | copied. Only words run together and broken characters are repaired |
+| delivery fee, taxes, allergen notes, happy hour | not a product |
 
 ## What it measures
 
@@ -102,7 +115,8 @@ These rules are in the prompt too. If you change one, change both, and `prices.p
 | Invented products = 0 | Products that are not in the menu |
 | Name and variant >= 95% | Ignoring case, accents, filler words, and how a quantity is written |
 | Category >= 95% | Of the paired products that have a category in the label or in the answer. Ignoring case and accents |
-| Traps: all | Right verdict, all products, none invented, no bad price |
+| Currency: all | Every menu with prices has the right currency |
+| Traps: all | Right verdict and currency, all products, none invented, no bad price |
 
 Traps count only in their own goal. Failed calls and cut-off answers are never scored as wrong: the model is reported as
 `INCOMPLETE`. A refusal is scored as an empty answer.

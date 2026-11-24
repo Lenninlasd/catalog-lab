@@ -13,7 +13,7 @@ from catalog_lab.schema import GoldenMenu
 
 MODEL = "claude-haiku-5-5"
 PRODUCT = {"name": "Enyucado", "variant": None, "price_text": "9 mil", "price": 9000, "description": None}
-ANSWER = {"is_menu": True, "categories": [{"name": "Postres", "products": [PRODUCT]}]}
+ANSWER = {"is_menu": True, "currency": "COP", "categories": [{"name": "Postres", "products": [PRODUCT]}]}
 
 
 def init(source="none"):

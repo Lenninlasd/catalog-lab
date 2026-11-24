@@ -14,14 +14,14 @@ GOLDEN = {
 }
 
 
-def row(file="a.txt", prices=(28000, None), repetition=1, status="ok", is_menu=True, categories=("Postres", None)):
+def row(file="a.txt", prices=(28000, None), repetition=1, status="ok", is_menu=True, categories=("Postres", None), currency="COP"):
     groups = [
         {"name": category, "products": [
             {"name": name, "variant": None, "price_text": None if price is None else str(price), "price": price, "description": None}
         ]}
         for category, name, price in zip(categories, ("Enyucado", "Cuajada"), prices)
     ]
-    extraction = {"is_menu": is_menu, "categories": groups} if status == "ok" else None
+    extraction = {"is_menu": is_menu, "currency": currency, "categories": groups} if status == "ok" else None
     return {
         "model": MODEL, "file": file, "repetition": repetition, "status": status, "extraction": extraction,
         "input_tokens": 0, "output_tokens": 0, "seconds": 1.0,
@@ -47,6 +47,17 @@ class GatesTest(unittest.TestCase):
             with self.subTest(categories):
                 failed = [name for name, ok in passed([row(categories=categories), self.trap]).items() if not ok]
                 self.assertEqual(failed, ["Category >= 95%"])
+
+    def test_a_wrong_currency_fails_only_its_gate(self):
+        for currency in ("EUR", None):
+            rows = [row(currency=currency), self.trap]
+            self.assertEqual([name for name, ok in passed(rows).items() if not ok], ["Currency: all"])
+            self.assertIn(f"currency should be COP, got {currency}", render(collect(rows, [], GOLDEN)))
+
+    def test_answers_from_before_currencies_can_still_be_scored(self):
+        old = row()
+        del old["extraction"]["currency"]
+        self.assertTrue(all(passed([old, self.trap]).values()))
 
     def test_products_under_no_heading_do_not_raise_the_category_rate(self):
         rates = {name: value for name, value, _ in gates(collect([row()], [], GOLDEN)[0])}
@@ -85,6 +96,10 @@ class RenderTest(unittest.TestCase):
         text = render(collect([row(), row(repetition=2, categories=(None, None))], [], GOLDEN))
         self.assertIn("files that changed between repetitions: 1 of 1", text)
         self.assertIn("category: Postres > Enyucado / None: got None", text)
+
+    def test_a_currency_that_changes_is_a_change(self):
+        text = render(collect([row(), row(repetition=2, currency="EUR")], [], GOLDEN))
+        self.assertIn("files that changed between repetitions: 1 of 1", text)
 
     def test_results_by_kind_of_menu(self):
         self.assertIn("photo  price 100.0% (1/1), coverage 100.0% (2/2)", render(collect([row()], [], GOLDEN)))

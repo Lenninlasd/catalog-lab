@@ -15,7 +15,7 @@ from typing import Any
 
 from catalog_lab.extract import AttemptFailed, CallModel
 
-TIMEOUT_SECONDS = 600
+TIMEOUT_SECONDS = 1800
 
 # Only the login may come from this shell. An API key or a cloud provider would be billed, and a setting could change
 # the answer.

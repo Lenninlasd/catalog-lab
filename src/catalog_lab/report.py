@@ -11,7 +11,7 @@ from catalog_lab.extract import cost_usd
 from catalog_lab.schema import Extraction, GoldenMenu
 from catalog_lab.score import MenuScore, normalize, price_warnings, score_menu
 
-EMPTY = Extraction(is_menu=False, categories=[])
+EMPTY = Extraction(is_menu=False, currency=None, categories=[])
 
 
 @dataclass
@@ -59,10 +59,11 @@ def collect(rows: list[dict[str, Any]], errors: list[dict[str, Any]], golden: di
         if row["file"] not in golden:
             result.unlabelled += 1
             continue
-        extraction = Extraction.model_validate(row["extraction"]) if row["extraction"] else EMPTY
+        # Runs before extract-v3 have no currency: their prompt only knew pesos.
+        extraction = Extraction.model_validate({"currency": "COP"} | row["extraction"]) if row["extraction"] else EMPTY
         result.scores.append((row["repetition"], score_menu(golden[row["file"]], extraction)))
         result.answers[row["file"]].append(frozenset(Counter(
-            (*normalize(p.category or ""), None, *sorted(normalize(f"{p.name} {p.variant or ''}")), p.price) for p in extraction.items
+            (p.currency, *normalize(p.category or ""), None, *sorted(normalize(f"{p.name} {p.variant or ''}")), p.price) for p in extraction.items
         ).items()))
     return sorted(results.values(), key=lambda result: result.model)
 
@@ -122,6 +123,7 @@ def measure(scores: list[MenuScore]) -> Metrics:
 def gates(result: ModelResult) -> list[tuple[str, str, bool]]:
     """The goals agreed before measuring. A metric with no data does not pass."""
     metrics = measure(result.regular)
+    currencies = [score.currency_ok for score in result.regular if score.has_currency]
     traps_passed = sum(score.clean for score in result.traps)
     return [
         ("Price exact >= 99%", _rate(metrics.price_hits, metrics.price_total), _at_least(metrics.price_hits, metrics.price_total, 0.99)),
@@ -130,6 +132,7 @@ def gates(result: ModelResult) -> list[tuple[str, str, bool]]:
         ("Invented products = 0", str(metrics.invented), metrics.invented == 0 and metrics.coverage_total > 0),
         ("Name and variant >= 95%", _rate(metrics.name_hits, metrics.name_total), _at_least(metrics.name_hits, metrics.name_total, 0.95)),
         ("Category >= 95%", _rate(metrics.category_hits, metrics.category_total), _at_least(metrics.category_hits, metrics.category_total, 0.95)),
+        ("Currency: all", _rate(sum(currencies), len(currencies)), all(currencies) and bool(currencies)),
         ("Traps: all", _rate(traps_passed, len(result.traps)), traps_passed == len(result.traps) > 0),
     ]
 
@@ -186,6 +189,8 @@ def _render_model(result: ModelResult, via: str) -> list[str]:
 
 def _problems(score: MenuScore) -> list[str]:
     found = [] if score.is_menu_ok else [f"is_menu should be {score.golden.is_menu}"]
+    if not score.currency_ok:
+        found.append(f"currency should be {score.golden.currency}, got {score.currency}")
     for pair in score.pairs:
         if pair.price in ("wrong", "missing", "guessed"):
             warnings = ",".join(price_warnings(pair.extracted)) or "no warning"

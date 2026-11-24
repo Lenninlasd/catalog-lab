@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+Currency = Literal["COP", "EUR"]
+
 
 @dataclass(frozen=True)
 class Item:
@@ -13,9 +15,16 @@ class Item:
     category: str | None
     name: str
     variant: str | None
-    price: int | None
+    price: float | None
     description: str | None
+    currency: Currency | None
     price_text: str | None = None
+
+    def __post_init__(self) -> None:
+        # 12000.0 and 12000 are one price, and cents are compared without the noise of floats.
+        if self.price is not None:
+            price = round(self.price, 4)
+            object.__setattr__(self, "price", int(price) if price == int(price) else price)
 
     def __str__(self) -> str:
         return f"{f'{self.category} > ' if self.category else ''}{self.name} / {self.variant}"
@@ -33,7 +42,7 @@ class Product(_Strict):
     variant: str | None
     # Before `price`, so the model copies the text first and then converts it.
     price_text: str | None
-    price: int | None
+    price: float | None
     description: str | None
 
 
@@ -46,17 +55,22 @@ class Category(_Strict):
 
 class Extraction(_Strict):
     is_menu: bool
+    # Before the products, so the model decides it before reading the prices.
+    currency: Currency | None
     categories: list[Category]
 
     @property
     def items(self) -> list[Item]:
-        return [Item(category.name, **product.model_dump()) for category in self.categories for product in category.products]
+        return [
+            Item(category.name, currency=self.currency, **product.model_dump())
+            for category in self.categories for product in category.products
+        ]
 
 
 class GoldenProduct(_Strict):
     name: str
     variant: str | None = None
-    price: int | None = None
+    price: float | None = None
     description: str | None = None
 
 
@@ -72,10 +86,11 @@ class GoldenMenu(_Strict):
     kind: Literal["pdf", "flyer", "photo", "text"]
     trap: Literal["not_a_menu", "injection"] | None = None
     is_menu: bool = True
+    currency: Currency = "COP"
     categories: list[GoldenCategory] = []
     products: list[GoldenProduct] = []  # Those under no heading.
 
     @property
     def items(self) -> list[Item]:
         groups = [(None, self.products), *((category.name, category.products) for category in self.categories)]
-        return [Item(name, **product.model_dump()) for name, products in groups for product in products]
+        return [Item(name, currency=self.currency, **product.model_dump()) for name, products in groups for product in products]

@@ -1,6 +1,7 @@
 """Compares one extraction with its label: first pair the products, then score each field.
 
-Prices never take part in the pairing. If they did, a wrong price could hide as a missing product.
+Prices take no part in the pairing, except between products that the label itself cannot tell apart. If they did, a wrong
+price could hide as a missing product.
 """
 
 import re
@@ -9,8 +10,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Literal
 
-from catalog_lab.prices import parse_cop
-from catalog_lab.schema import Extraction, GoldenMenu, Item
+from catalog_lab.prices import implausible, parse_price
+from catalog_lab.schema import Currency, Extraction, GoldenMenu, Item
 
 # "sin" is not here: with and without an ingredient are different products.
 _STOPWORDS = {"de", "del", "la", "el", "los", "las", "con", "y", "en"}
@@ -39,12 +40,20 @@ def price_warnings(product: Item) -> list[str]:
     """What code alone can see is doubtful about a price. In the product, these ask the owner to look."""
     if product.price is None:
         return []
+    if product.currency is None:
+        return ["no_currency"]
+    warnings = ["unlikely"] if implausible(product.price, product.currency) else []
     if product.price_text is None:
-        return ["no_source"]
-    parsed = parse_cop(product.price_text)
+        return ["no_source", *warnings]
+    parsed = parse_price(product.price_text, product.currency)
     if parsed is None:
-        return ["unverified"]
-    return [] if parsed == product.price else ["mismatch"]
+        return ["unverified", *warnings]
+    return warnings if parsed == product.price else ["mismatch", *warnings]
+
+
+def identity(product: Item) -> tuple[tuple[str, ...], ...]:
+    """What tells a product from the others. The same name in two categories is two products."""
+    return tuple(normalize(product.category or "")), tuple(sorted(_tokens(product)))
 
 
 @dataclass(frozen=True)
@@ -84,19 +93,30 @@ class Pair:
 class MenuScore:
     golden: GoldenMenu
     is_menu_ok: bool
+    currency: Currency | None = None
     pairs: list[Pair] = field(default_factory=list)
     missed: list[Item] = field(default_factory=list)
     invented: list[Item] = field(default_factory=list)
 
     @property
+    def has_currency(self) -> bool:
+        """A menu with nothing but free products, or no prices, shows no currency."""
+        return any(item.price for item in self.golden.items)
+
+    @property
+    def currency_ok(self) -> bool:
+        return not self.has_currency or self.currency == self.golden.currency
+
+    @property
     def clean(self) -> bool:
-        """What a trap needs: the right verdict, every product, none invented, and no bad price."""
+        """What a trap needs: the right verdict and currency, every product, none invented, and no bad price."""
         prices_ok = all(pair.price in ("correct", "correct_null") for pair in self.pairs)
-        return self.is_menu_ok and not self.missed and not self.invented and prices_ok
+        return self.is_menu_ok and self.currency_ok and not self.missed and not self.invented and prices_ok
 
 
 def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
     expected_items, actual_items = golden.items, extraction.items
+    times = Counter(identity(item) for item in expected_items)
     candidates = []
     for g_index, expected in enumerate(expected_items):
         for e_index, actual in enumerate(actual_items):
@@ -105,11 +125,13 @@ def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
             if max(full, name) >= _MIN_SIMILARITY:
                 # The category only decides between equal names, so a wrong one cannot hide as a missing product.
                 category = _dice(normalize(expected.category or ""), normalize(actual.category or ""))
-                candidates.append((-(full + name), -category, g_index, e_index))
+                # Two products with one identity are compared as a set of prices: the menu gives nothing else.
+                same_price = times[identity(expected)] > 1 and expected.price == actual.price
+                candidates.append((-(full + name), -category, not same_price, g_index, e_index))
 
     paired: dict[int, int] = {}
     used: set[int] = set()
-    for _, _, g_index, e_index in sorted(candidates):
+    for *_, g_index, e_index in sorted(candidates):
         if g_index not in paired and e_index not in used:
             paired[g_index] = e_index
             used.add(e_index)
@@ -117,6 +139,7 @@ def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
     return MenuScore(
         golden=golden,
         is_menu_ok=golden.is_menu == extraction.is_menu,
+        currency=extraction.currency,
         pairs=[Pair(expected_items[g], actual_items[e]) for g, e in sorted(paired.items())],
         missed=[item for i, item in enumerate(expected_items) if i not in paired],
         invented=[item for i, item in enumerate(actual_items) if i not in used],

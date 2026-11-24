@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from catalog_lab.dataset import load_cases
+from catalog_lab.dataset import doubts, load_cases
 
 
 class LoadCasesTest(unittest.TestCase):
@@ -37,6 +37,32 @@ class LoadCasesTest(unittest.TestCase):
     def test_price_in_thousands_by_mistake(self):
         self.add(products=[{"name": "Enyucado", "price": 28}])
         self.assertIn("whole pesos", self.problems())
+
+    def price_problems(self, currency, price):
+        self.add(currency=currency, products=[{"name": "Enyucado", "price": price}])
+        return self.problems()
+
+    def test_prices_of_each_currency(self):
+        for currency, price in (("EUR", 1.65), ("EUR", 9), ("EUR", 0.1), ("EUR", 0), ("COP", 0), ("COP", 28000), ("COP", None)):
+            with self.subTest(currency=currency, price=price):
+                self.assertEqual(self.price_problems(currency, price), "")
+        for currency, price, problem in (
+            ("COP", 28, "whole pesos"), ("COP", 21.75, "Is the menu in euros"), ("EUR", 1.655, "2 decimals"),
+            ("EUR", -1, "negative"), ("COP", -1000, "negative"), ("USD", 9, "currency"),
+        ):
+            with self.subTest(currency=currency, price=price):
+                self.assertIn(problem, self.price_problems(currency, price))
+
+    def test_the_same_product_with_another_price_is_a_doubt(self):
+        self.add(currency="EUR", products=[{"name": "Vino", "price": 24}, {"name": "Vino", "price": 32}])
+        cases, problems = load_cases(self.data)
+        self.assertEqual((problems, doubts(cases[0].golden)), ([], ["Vino / None: 2 times with different prices"]))
+
+    def test_unlikely_prices_are_doubts(self):
+        for currency, price, expected in (("COP", 500, 1), ("COP", 0, 0), ("COP", 2000, 0), ("EUR", 600, 1), ("EUR", 78, 0)):
+            with self.subTest(currency=currency, price=price):
+                self.price_problems(currency, price)
+                self.assertEqual(len(doubts(load_cases(self.data)[0][0].golden)), expected)
 
     def test_misspelled_field(self):
         self.add(products=[{"name": "Enyucado", "precio": 28000}])
@@ -77,7 +103,7 @@ class LoadCasesTest(unittest.TestCase):
     def test_the_example_set_is_valid(self):
         examples = Path(__file__).parent.parent / "examples"
         cases, problems = load_cases(examples)
-        self.assertEqual((len(cases), problems), (3, []))
+        self.assertEqual((len(cases), problems), (5, []))
 
 
 if __name__ == "__main__":

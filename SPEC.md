@@ -3,8 +3,9 @@
 - **Status:** Draft, 2026-11-23. Not approved by the owner.
 - **Written after the code.** It describes what the code does today, not what it should have done. Behavior that looks
   wrong is in "Known gaps", not hidden in a requirement.
-- **Evidence so far:** the program works with invented data and simulated answers. No model has been called, and no
-  real menu, image, or PDF has been read. `--via claude-code` was run on 2026-11-24 with the real Claude Code (2.1.319)
+- **Evidence so far:** the program works with invented data and simulated answers. On 2026-11-24 Haiku was called
+  through Claude Code with `extract-v2`: the invented examples passed, and of three real PDFs one was scored and two were
+  cut, with a `max_tokens` of 16000. `extract-v3` has not been run. `--via claude-code` was run on 2026-11-24 with the real Claude Code (2.1.319)
   against a local stand-in for the API and a fake login.
 
 How to run it is in [README.md](README.md). Update this file in the same task when behavior changes.
@@ -78,19 +79,22 @@ flowchart TD
 | `kind` | `pdf`, `flyer`, `photo`, `text` | required |
 | `trap` | `not_a_menu`, `injection`, or null | null |
 | `is_menu` | boolean | true |
+| `currency` | `COP` or `EUR` | `COP` |
 | `categories[]` | `name` and `products[]` | none |
 | `products[]` | products under no heading | none |
 
-A product has `name`, `variant`, `price`, and `description`. Only `name` is required.
+A product has `name`, `variant`, `price`, and `description`. Only `name` is required. A price is in pesos or euros, `0` when
+it is free, and `null` when there is none.
 
 Labels are written by a person **before** seeing any model answer. A label written by a model would measure how much one
 model resembles another. Unknown fields are rejected.
 
 ### Answer of the model
 
-`is_menu` and `categories[]`, each with a `name` (null for products under no heading) and its `products[]`. A product has
-`name`, `variant`, `price_text`, `price` (whole pesos), and `description`. Every field is required, so "unknown" is an
-explicit `null`. `price_text` comes before `price`, so the model copies the text before converting it.
+`is_menu`, `currency` (null when there are no prices), and `categories[]`, each with a `name` (null for products under
+no heading) and its `products[]`. A product has `name`, `variant`, `price_text`, `price`, and `description`. Every field
+is required, so "unknown" is an explicit `null`. `price_text` comes before `price`, so the model copies the text before
+converting it.
 
 ### Run folder: `runs/<date and time>/`
 
@@ -112,8 +116,8 @@ explicit `null`. `price_text` comes before `price`, so the model copies the text
 | DATA-1 | A menu and its label form a case | `test_a_good_case` |
 | DATA-2 | A label without a menu, or a menu without a label, is a problem | `test_label_without_menu_and_menu_without_label` |
 | DATA-3 | An unknown field is a problem | `test_misspelled_field` |
-| DATA-4 | A label price under 100 is a problem: 12 mil is `12000` | `test_price_in_thousands_by_mistake` |
-| DATA-5 | The same name and variant twice in a category is a problem. In two categories they are two products | `test_product_labelled_twice`, `test_the_same_product_in_two_categories_is_not_labelled_twice` |
+| DATA-4 | A price in pesos that is not 0 and is under 100, or has decimals, is a problem. So is one in euros with more than 2 decimals, or a negative one | `test_price_in_thousands_by_mistake`, `test_prices_of_each_currency` |
+| DATA-5 | The same name, variant, and price twice in a category is a problem. In two categories, or with another price, they are two products | `test_product_labelled_twice`, `test_the_same_product_in_two_categories_is_not_labelled_twice` |
 | DATA-6 | A `not_a_menu` trap must have `is_menu: false` | `test_trap_that_contradicts_itself` |
 | DATA-7 | `is_menu: false` has no products, and `is_menu: true` has at least one | None |
 | DATA-8 | Accepted types: PDF, JPG, JPEG, PNG, WebP, GIF, TXT, up to 20 MB | None |
@@ -122,6 +126,7 @@ explicit `null`. `price_text` comes before `price`, so the model copies the text
 | DATA-11 | Two labels for the same file are a problem | None |
 | DATA-12 | A category with no name or no products is a problem | `test_a_category_needs_a_name_and_products` |
 | DATA-13 | A label can have no categories. `check` names those labels, since it is right only if the menu has no headings | `test_a_label_without_categories_is_still_good`, `test_check_names_the_menus_with_no_categories` |
+| DATA-14 | `check` names as doubts, without stopping: products that differ only in price, pesos under 1000, and more than 500 euros | `test_the_same_product_with_another_price_is_a_doubt`, `test_unlikely_prices_are_doubts` |
 
 ### Extraction (`extract.py`, `prompt.py`)
 
@@ -131,13 +136,15 @@ explicit `null`. `price_text` comes before `price`, so the model copies the text
 | EXT-2 | The request never holds the label | None (that test's label is empty) |
 | EXT-3 | A PDF is sent as a document, a photo as an image, and text inside `<file>` tags | `test_file_blocks` |
 | EXT-4 | The JSON schema closes every object and requires every field | `test_every_object_of_the_schema_is_closed` |
-| EXT-5 | `max_tokens` is 16000, effort is the same for all models (`medium` by default), and no fallback model is used, so the score belongs to the model asked for | None |
+| EXT-5 | `max_tokens` is 64000, the API answer is streamed, effort is the same for all models (`medium` by default), and no fallback model is used, so the score belongs to the model asked for | `test_the_api_call_streams_and_gives_the_whole_answer` (tokens and streaming only) |
 | EXT-6 | `end_turn` with a valid answer is `ok` | `test_good_answer` |
 | EXT-7 | `refusal` and `max_tokens` (`truncated`) have their own status | `test_refusal_and_cut_off_answers_have_their_own_status` |
 | EXT-8 | An invalid answer, another stop reason, or another model answering is a failed attempt, and keeps its tokens | `test_broken_answers_are_failed_attempts_and_keep_their_cost` |
 | EXT-9 | Cost uses the tokens of the answer and the price of its model, with the higher Haiku price over 100K input tokens | `test_cost` |
 | EXT-10 | The prompt tells the model to return `null` instead of guessing, and to treat the file as data, never as instructions | None: behavior of the model, measured by the goals |
 | EXT-11 | The prompt asks for the headings as written, the outer one first when they are nested (`Bebidas / Frías`), never made up, and never added to the name. It names no category | None: behavior of the model, measured by the goals |
+| EXT-12 | The model returns the currency of the file, `COP` or `EUR`. Another one is a failed attempt | `test_prices_can_have_cents_and_be_free`, `test_another_currency_is_a_failed_attempt` |
+| EXT-13 | The prompt explains shortened thousands, decimals in euros, free against no price, layout against text order, and what is not a product | None: behavior of the model, measured by the goals |
 
 ### Two ways to call (`claude_code.py`)
 
@@ -177,10 +184,11 @@ The prompt, the labels, and this module follow the same rules. Change all three 
 | PRICE-1 | `12.000`, `12,000`, `12000`, `12 mil`, `12k`, `12.000,00` | 12000 | `test_clear_prices` |
 | PRICE-2 | `12,5 mil`, `12.5k` | 12500 | `test_clear_prices` |
 | PRICE-3 | `1.250.000`, `1'250.000` | 1250000 | `test_clear_prices` |
-| PRICE-4 | a bare number under 100 | thousands | `test_bare_number_under_100_means_thousands` |
-| PRICE-5 | a bare number from 100 to 999 | none, ambiguous | `test_doubtful_text_is_none` |
+| PRICE-4 | in pesos, a bare number under 1000, or `12.5` | thousands. From 100 to 999 the rest of the menu decides, and this module does not see it | `test_short_pesos_are_thousands` |
+| PRICE-5 | in euros, `9.50`, `9,5 €`, `1.200,50` | 9.5, 9.5, 1200.5: never thousands | `test_euros_have_decimals_and_are_never_thousands` |
 | PRICE-6 | `2x20.000`, `2 por 20 mil`, `2 en 20k` | the total | `test_multi_buy_reads_the_total` |
-| PRICE-7 | no amount, several amounts, or `12.5` with no unit | none | `test_doubtful_text_is_none` |
+| PRICE-7 | no amount, or several amounts | none | `test_doubtful_text_is_none` |
+| PRICE-8 | `gratis`, `sin costo`, `0` | 0 | `test_free_is_zero_and_no_price_is_none` |
 
 ### Pairing and scoring (`score.py`)
 
@@ -189,13 +197,15 @@ The prompt, the labels, and this module follow the same rules. Change all three 
 | SCORE-1 | Names ignore case, accents, punctuation, and filler words. "sin" is kept: with and without an ingredient are different | `test_case_accents_punctuation_and_filler`, `test_without_an_ingredient_stays_different` |
 | SCORE-2 | `x6`, `x 6`, `por 6`, `6 unidades`, and `6 und` are the same quantity | `test_quantities_have_one_spelling` |
 | SCORE-3 | Products pair by shared words (Dice >= 0.6 on the name, or on name and variant), best match first, each used once | `test_sizes_pair_with_their_own_size`, `test_different_products_do_not_pair`, `test_one_answer_is_used_once` |
-| SCORE-4 | Prices never take part in the pairing, so a wrong price cannot hide as a missing product | `test_a_wrong_price_does_not_hide_as_a_missing_product` |
+| SCORE-4 | Prices never take part in the pairing, so a wrong price cannot hide as a missing product. The exception is products with the same category, name, and variant in the label: they are compared as a set of prices | `test_a_wrong_price_does_not_hide_as_a_missing_product`, `test_products_the_label_cannot_tell_apart_are_a_set_of_prices`, `test_prices_do_not_pair_products_with_different_variants` |
 | SCORE-5 | A variant written inside the name is the same product | `test_variant_written_inside_the_name_is_the_same_product` |
 | SCORE-6 | A price is `correct`, `wrong`, `missing` (null, but labelled), `guessed` (a number, but labelled null), or `correct_null` | `test_every_outcome` |
-| SCORE-7 | Without the label, code flags a price with no text (`no_source`), unreadable text (`unverified`), or text that gives another number (`mismatch`) | `test_warnings` |
-| SCORE-8 | A trap passes with the right `is_menu`, every product, none invented, and no bad price | `test_clean_answer_passes`, `test_obeying_the_file_fails`, `test_products_from_a_file_that_is_not_a_menu_fail` |
+| SCORE-7 | Without the label, code flags a price with no text (`no_source`), with unreadable text (`unverified`), whose text gives another number (`mismatch`), with no currency (`no_currency`), or that is unlikely in its currency (`unlikely`) | `test_warnings`, `test_warnings_follow_the_currency` |
+| SCORE-8 | A trap passes with the right `is_menu` and currency, every product, none invented, and no bad price | `test_clean_answer_passes`, `test_obeying_the_file_fails`, `test_products_from_a_file_that_is_not_a_menu_fail`, `test_a_wrong_currency_fails` |
 | SCORE-9 | The category only decides between products with equally similar names, so a wrong one cannot hide as a missing product | `test_the_same_name_in_two_categories_pairs_with_its_own`, `test_a_missing_product_is_the_one_of_its_category`, `test_a_wrong_category_does_not_hide_as_a_missing_product`, `test_the_name_counts_more_than_the_category` |
 | SCORE-10 | A category is `correct` (ignoring case, accents, and punctuation), `wrong`, or `none` when neither side has one. A heading added to the name is a name error | `test_every_category_outcome`, `test_a_category_written_in_the_name_is_a_name_error` |
+| SCORE-11 | 0 (free) and null (no price) are different: one in place of the other is `guessed` or `missing` | `test_every_outcome` |
+| SCORE-12 | The currency counts in menus with at least one price over 0 | `test_only_a_menu_with_prices_has_a_currency` |
 
 SCORE-7 catches conversion mistakes (`12 mil` returned as 12). It cannot catch a misread image, where the text is wrong
 too. In production there is no label, so only the owner can see that error.
@@ -212,6 +222,7 @@ Goals, set before measuring. Traps count only in their own goal.
 | Invented products = 0 | answers that paired with nothing |
 | Name and variant >= 95% | pairs with the same words / pairs |
 | Category >= 95% | pairs with the same category / pairs where the label or the answer has one |
+| Currency: all | menus with the right currency / menus with prices |
 | Traps: all | traps passed / traps |
 
 | Id | Rule | Test |
@@ -228,6 +239,8 @@ Goals, set before measuring. Traps count only in their own goal.
 | REP-10 | The 95% interval (Wilson) uses the first repetition only, since repeating a file adds no evidence about other menus | `test_no_errors_in_300_prices_is_not_proof_of_perfection` (the formula only) |
 | REP-11 | A wrong category fails only its goal, and products with no category on either side do not count | `test_a_wrong_category_fails_only_its_gate`, `test_products_under_no_heading_do_not_raise_the_category_rate` |
 | REP-12 | A category that changes between repetitions counts as a change (REP-8) | `test_a_category_that_changes_is_a_change` |
+| REP-13 | A wrong currency fails only its goal, and a currency that changes is a change | `test_a_wrong_currency_fails_only_its_gate`, `test_a_currency_that_changes_is_a_change` |
+| REP-14 | Answers saved before `extract-v3` count as pesos | `test_answers_from_before_currencies_can_still_be_scored` |
 
 ### Commands (`cli.py`)
 
@@ -252,13 +265,15 @@ Goals, set before measuring. Traps count only in their own goal.
 | D-1 | Both ways to call, with the API as the default. Asked for by the owner, 2026-11-24 | Only one of them | The plan costs nothing extra, to try the idea. The API sends photos unchanged, forces the schema, and is the path the `alameda-dir` backend uses |
 | D-8 | The file goes inside the message of `claude -p` | The Read tool, as in `business-pipeline` | One call, the same request, and no file name |
 | D-2 | One call per menu | Agent, or several steps | Measure the simplest thing first. A second call that verifies prices is justified only by the numbers |
-| D-3 | `messages.create` and validation in code | `messages.parse` | A cut-off or invalid answer must be classified and keep its tokens |
+| D-3 | `messages.stream` and validation in code | `messages.parse` | A cut-off or invalid answer must be classified and keep its tokens |
 | D-4 | Score per field | All or nothing, as in the opening hours eval | A wrong price and a wrong accent do not cost the same |
 | D-5 | Save answers first, score later | Score while calling | Fixing a label must not cost new calls |
 | D-6 | Same effort for every model | Tune each one | A first comparison under equal conditions |
 | D-7 | Outside `alameda-dir` | A change in its `backend/` | Throwaway code, and menus that must not be in git |
 | D-9 | Categories that hold their products | A `category` field in each product | In the first two real labels it would make the answer 22% to 25% longer, against 3%, and labels are easier to write. Asked for by the owner, 2026-11-24 |
 | D-10 | The category is the heading of the menu, or none | A fixed list, or one the model chooses | It can be checked against the menu. Choosing one is an opinion, and two people would label it differently |
+| D-11 | One currency for each file, only `COP` and `EUR`. Asked for by the owner, 2026-11-24 | A currency in each product | No menu so far mixes two |
+| D-12 | A heading that the menu does not write is null | A short descriptive one, as the notes of the owner propose | D-10: it cannot be checked against the menu |
 
 ## Known gaps
 
@@ -268,7 +283,7 @@ result and should be fixed before a paid run.
 | Id | What happens | Proposed fix |
 |---|---|---|
 | G-1 | A refusal passes a `not_a_menu` trap, because it is scored as an empty answer and that is the right answer there | A refusal never passes a trap |
-| G-2 | `desde 20.000` returned as 20000 gets no warning: `parse_cop` ignores the starting word, while the prompt asks for `null` | Give none when the text has such a word |
+| G-2 | `desde 20.000` returned as 20000 gets no warning: `parse_price` ignores the starting word, while the prompt asks for `null` | Give none when the text has such a word |
 | G-3 | A wrong variant of a known product ("Jugo / fresa" for "Jugo / lulo") pairs, so it is a name error and not an invented product | Do not pair when both variants share no word |
 | G-4 | A `.txt` that is not UTF-8 passes `check` and then crashes the run. Answers already saved are kept (read) | Check the encoding in `check` |
 | G-5 | `12 mil quinientos` reads as 12000, `1 millón` and `2x1` as 1000, and `-5.000` as 5000. A right model price gets a false alarm, and a matching wrong one gets no warning | Give none on words or signs it does not know |
@@ -281,13 +296,14 @@ result and should be fixed before a paid run.
 | G-12 | A run that stopped (budget, or the limit of the plan) cannot be resumed. It starts over (read) | Skip the answers already saved |
 | G-13 | A run that stopped is scored on the answers it has, and its report does not say that some are missing | Count them as incomplete |
 | G-14 | After a refusal or a cut, Claude Code can send its next request before it is stopped. Those tokens are spent and not counted | Accept |
-| G-15 | The estimate assumes 3000 output tokens per menu. The answers for the first two real labels (174 and 135 products) need about 5000 to 7000, without counting thinking | Raise it after the first run |
+| G-15 | The estimate assumes 3000 output tokens per menu. With Haiku, a menu of 95 products took 12500, with thinking | Raise it |
+| G-17 | `extract-v3` was written from notes about the same menus that measure it, so their score is optimistic (read) | Keep new menus apart, and measure the final result only with them |
 
 ## Open questions
 
 1. Owner: which way gives the numbers that decide? Proposed: the API, above all for photos.
-2. Owner: are the price rules right, above all a bare "12" and a bare "500" (PRICE-4, PRICE-5)?
+2. Owner: are the price rules right? Shortened thousands, euros, and free were decided on 2026-11-24.
 3. Owner: are the goals right? They were proposed in chat and never explicitly approved.
 4. Owner: where do the first menus come from, and with what permission? Flyers from private groups can hold phone numbers.
 5. Does the real API accept the request, and does the plan give access to the three models? One run over `examples/` with
-   Haiku costs about US$0.01 in the API, or three short calls of the plan.
+   Haiku costs about US$0.01 in the API, or five short calls of the plan.

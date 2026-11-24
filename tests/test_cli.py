@@ -22,7 +22,7 @@ class CliTest(unittest.TestCase):
 
     def call(self, **request):
         self.calls.append(request)
-        answer = {"is_menu": True, "categories": []}
+        answer = {"is_menu": True, "currency": None, "categories": []}
         return SimpleNamespace(
             model=request["model"], stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(answer))],
             usage=SimpleNamespace(input_tokens=100_000, output_tokens=0),
@@ -52,15 +52,15 @@ class CliTest(unittest.TestCase):
     def test_without_yes_nothing_is_called(self):
         code, output = self.run_cli("--models", "haiku,opus")
         self.assertEqual((code, self.calls, list(self.runs.iterdir())), (0, [], []))
-        self.assertIn("6 calls", output)
+        self.assertIn("10 calls", output)
 
     def test_an_empty_extractor_fails_and_the_run_can_be_scored_again(self):
         code, output = self.run_cli("--yes", "--repeat", "2")
-        self.assertEqual((code, len(self.calls)), (0, 6))
+        self.assertEqual((code, len(self.calls)), (0, 10))
         self.assertIn("claude-haiku-5-5: FAIL", output)
         run_dir = next(self.runs.iterdir())
         self.assertIn("claude-haiku-5-5: FAIL", self.main("report", str(run_dir))[1])
-        self.assertEqual(len(self.calls), 6)
+        self.assertEqual(len(self.calls), 10)
 
     def test_the_budget_stops_the_run(self):
         # Each Opus call costs US$0.40 here.
@@ -73,7 +73,7 @@ class CliTest(unittest.TestCase):
         self.call = lambda **request: SimpleNamespace(**vars(good(**request)) | {"stop_reason": "pause_turn"})
         self.assertIn("claude-haiku-5-5: INCOMPLETE", self.run_cli("--yes")[1])
         run_dir = next(self.runs.iterdir())
-        self.assertEqual(len((run_dir / "errors.jsonl").read_text().splitlines()), 3)
+        self.assertEqual(len((run_dir / "errors.jsonl").read_text().splitlines()), 5)
         self.assertFalse((run_dir / "results.jsonl").exists())
 
     def test_no_credentials_is_a_clear_message(self):
@@ -97,12 +97,12 @@ class CliTest(unittest.TestCase):
 
         with mock.patch("catalog_lab.claude_code.version", return_value="2.1.319 (Claude Code)"):
             code, output = self.run_cli("--yes", "--via", "claude-code")
-        self.assertEqual((code, len(self.calls)), (0, 3))
+        self.assertEqual((code, len(self.calls)), (0, 5))
         run_dir = next(self.runs.iterdir())
         manifest = json.loads((run_dir / "manifest.json").read_text())
         self.assertEqual((manifest["via"], manifest["client"]), ("claude-code", "2.1.319 (Claude Code)"))
         for text in (output, self.main("report", str(run_dir))[1]):
-            self.assertIn("via claude-code, US$0.0300 at API prices, not billed", text)
+            self.assertIn("via claude-code, US$0.0500 at API prices, not billed", text)
 
     def test_the_limit_of_the_plan_stops_the_run_and_keeps_the_answers(self):
         good = self.call

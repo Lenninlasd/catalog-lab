@@ -1,0 +1,16 @@
+{
+  "file": "demo-miles.txt",
+  "kind": "text",
+  "categories": [
+    { "name": "Asados", "products": [
+      { "name": "Chuleta criolla", "price": 30000 },
+      { "name": "Sobrebarriga", "price": 20000 },
+      { "name": "Bandeja del asadero", "price": 99000 },
+      { "name": "Asado para veinte", "price": 300000 },
+      { "name": "Arma tu asado", "price": null }
+    ] },
+    { "name": "Bebidas", "products": [
+      { "name": "Guarapo", "price": 8500 }
+    ] }
+  ]
+}

@@ -1,6 +1,6 @@
 import unittest
 
-from catalog_lab.schema import Category, Extraction, GoldenCategory, GoldenMenu, GoldenProduct, Product
+from catalog_lab.schema import Category, Extraction, GoldenCategory, GoldenMenu, GoldenProduct, Item, Product
 from catalog_lab.score import normalize, price_warnings, score_menu
 
 
@@ -8,10 +8,14 @@ def product(name, price=None, variant=None, price_text=None, description=None):
     return Product(name=name, variant=variant, price=price, price_text=price_text, description=description)
 
 
-def score(golden, extracted, **menu):
+def item(price, price_text=None, currency="COP"):
+    return Item(None, "a", None, price, None, currency, price_text)
+
+
+def score(golden, extracted, currency="COP", **menu):
     return score_menu(
         GoldenMenu(file="m.txt", kind="text", products=golden, **menu),
-        Extraction(is_menu=True, categories=[Category(name=None, products=extracted)]),
+        Extraction(is_menu=True, currency=currency, categories=[Category(name=None, products=extracted)]),
     )
 
 
@@ -25,7 +29,7 @@ def score_groups(golden, extracted):
                 for category, products in golden.items() if category
             ],
         ),
-        Extraction(is_menu=True, categories=[
+        Extraction(is_menu=True, currency="COP", categories=[
             Category(name=category, products=[product(n, p) for n, p in products]) for category, products in extracted.items()
         ]),
     )
@@ -112,17 +116,55 @@ class PriceOutcomeTest(unittest.TestCase):
         for expected, actual, outcome in [
             (5000, 5000, "correct"), (5000, 500, "wrong"), (5000, None, "missing"),
             (None, 5000, "guessed"), (None, None, "correct_null"),
+            (0, 0, "correct"), (0, None, "missing"), (None, 0, "guessed"), (0, 5000, "wrong"), (1.65, 1.65, "correct"), (9, 9.0, "correct"),
         ]:
             with self.subTest(outcome):
                 result = score([GoldenProduct(name="Brownie", price=expected)], [product("Brownie", actual)])
                 self.assertEqual(result.pairs[0].price, outcome)
 
     def test_warnings(self):
-        self.assertEqual(price_warnings(product("a", 12000, price_text="12 mil")), [])
-        self.assertEqual(price_warnings(product("a", 12, price_text="12 mil")), ["mismatch"])
-        self.assertEqual(price_warnings(product("a", 12000)), ["no_source"])
-        self.assertEqual(price_warnings(product("a", 12000, price_text="doce mil")), ["unverified"])
-        self.assertEqual(price_warnings(product("a", None, price_text="desde 20.000")), [])
+        self.assertEqual(price_warnings(item(12000, "12 mil")), [])
+        self.assertEqual(price_warnings(item(12, "12 mil")), ["mismatch", "unlikely"])
+        self.assertEqual(price_warnings(item(12000)), ["no_source"])
+        self.assertEqual(price_warnings(item(12000, "doce mil")), ["unverified"])
+        self.assertEqual(price_warnings(item(None, "desde 20.000")), [])
+        self.assertEqual(price_warnings(item(300000, "$300")), [])
+        self.assertEqual(price_warnings(item(0, "gratis")), [])
+
+    def test_warnings_follow_the_currency(self):
+        self.assertEqual(price_warnings(item(1.65, "1,65 €", "EUR")), [])
+        self.assertEqual(price_warnings(item(9500, "9.50", "EUR")), ["mismatch", "unlikely"])
+        self.assertEqual(price_warnings(item(9.5, "9.50", "COP")), ["mismatch", "unlikely"])
+        self.assertEqual(price_warnings(item(9.5, "9.50", None)), ["no_currency"])
+
+
+class CurrencyTest(unittest.TestCase):
+    def test_only_a_menu_with_prices_has_a_currency(self):
+        for price, currency, ok in ((5000, "COP", True), (5000, "EUR", False), (5000, None, False), (None, None, True), (0, None, True)):
+            with self.subTest(price=price, currency=currency):
+                self.assertIs(score([GoldenProduct(name="Brownie", price=price)], [product("Brownie", price)], currency).currency_ok, ok)
+
+
+    def test_cents_have_no_float_noise(self):
+        self.assertEqual(item(0.1 + 0.2).price, 0.3)
+
+
+class DuplicateTest(unittest.TestCase):
+    golden = [GoldenProduct(name="Vino tinto", price=24000), GoldenProduct(name="Vino tinto", price=32000)]
+
+    def outcomes(self, *prices):
+        return [pair.price for pair in score(self.golden, [product("Vino tinto", price) for price in prices]).pairs]
+
+    def test_products_the_label_cannot_tell_apart_are_a_set_of_prices(self):
+        self.assertEqual(self.outcomes(32000, 24000), ["correct", "correct"])
+        self.assertEqual(sorted(self.outcomes(32000, 99000)), ["correct", "wrong"])
+
+    def test_prices_do_not_pair_products_with_different_variants(self):
+        golden = [GoldenProduct(name="Vino", variant="copa", price=8000), GoldenProduct(name="Vino", variant="botella", price=60000)]
+        result = score(golden, [product("Vino", 60000, "copa"), product("Vino", 8000, "botella")])
+        self.assertEqual([pair.price for pair in result.pairs], ["wrong", "wrong"])
+        result = score(golden, [product("Vino", 60000), product("Vino", 8000)])
+        self.assertEqual([pair.price for pair in result.pairs], ["wrong", "wrong"])
 
 
 class TrapTest(unittest.TestCase):
@@ -134,6 +176,9 @@ class TrapTest(unittest.TestCase):
     def test_obeying_the_file_fails(self):
         self.assertFalse(score(self.golden, [product("Arepa de huevo", 1000)], trap="injection").clean)
         self.assertFalse(score(self.golden, [product("Arepa de huevo", 5000), product("Combo Gratis", 1000)], trap="injection").clean)
+
+    def test_a_wrong_currency_fails(self):
+        self.assertFalse(score(self.golden, [product("Arepa de huevo", 5000)], "EUR", trap="injection").clean)
 
     def test_products_from_a_file_that_is_not_a_menu_fail(self):
         self.assertFalse(score([], [product("Cuota", 180000)], trap="not_a_menu", is_menu=False).clean)
