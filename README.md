@@ -96,7 +96,8 @@ These rules are in the prompt too. If you change one, change both, and `prices.p
 | three sizes | three products with the same name |
 | a heading over several products | a category with that name, as written |
 | a heading inside another: `Bebidas`, then `Frías` | the category `Bebidas / Frías` |
-| no heading | the product goes in `products` |
+| no heading | the product goes in `products`. The model can leave it out or create one: both pass |
+| the title of a page, with products under it | a category, unless it names no products (a slogan, the business) |
 | `JUGOS`, and under it `Lulo` | category `Jugos`, name `Lulo`: the heading is not part of the name |
 | what stands above a column of prices (`Copa`, `Botella`) | a variant, not a category |
 | a page with no heading | continues the section before it |

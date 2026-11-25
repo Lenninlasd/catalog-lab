@@ -1,7 +1,7 @@
 import unittest
 
 from catalog_lab.schema import Category, Extraction, GoldenCategory, GoldenMenu, GoldenProduct, Item, Product
-from catalog_lab.score import normalize, price_warnings, score_menu
+from catalog_lab.score import half_names, normalize, price_warnings, score_menu
 
 
 def product(name, price=None, variant=None, price_text=None, description=None):
@@ -82,10 +82,17 @@ class CategoryTest(unittest.TestCase):
     def test_every_category_outcome(self):
         for expected, actual, outcome in [
             ("Bebidas Frías", "BEBIDAS FRIAS", "correct"), ("Bebidas / Frías", "Bebidas: frías", "correct"),
-            ("Bebidas Frías", "Bebidas", "wrong"), ("Bebidas Frías", None, "wrong"), (None, "Bebidas Frías", "wrong"), (None, None, "none"),
+            ("Bebidas Frías", "Bebidas", "wrong"), ("Bebidas Frías", None, "wrong"), (None, "Bebidas Frías", "created"), (None, None, "none"),
+            ("SalchiPapas", "Salchi papas", "correct"), ("Bebidas / Frías", "Frías", "wrong"),
         ]:
             with self.subTest(expected=expected, actual=actual):
                 self.assertEqual(self.categories({expected: [("Limonada", 8000)]}, {actual: [("Limonada", 8000)]}), [outcome])
+
+    def test_a_created_category_cannot_be_another_heading_of_the_menu(self):
+        golden = {None: [("Servilletas", 500)], "Bebidas / Frías": [("Limonada", 8000)]}
+        for created, outcome in (("Varios", "created"), ("Frías", "wrong"), ("BEBIDAS", "wrong"), ("Bebidas / frias", "wrong")):
+            with self.subTest(created):
+                self.assertEqual(self.categories(golden, {created: [("Servilletas", 500)], "Bebidas - Frías": [("Limonada", 8000)]})[0], outcome)
 
     def test_the_same_name_in_two_categories_pairs_with_its_own(self):
         golden = {"Bebidas frías": [("Café", 6000)], "Bebidas calientes": [("Café", 4000)]}
@@ -136,6 +143,22 @@ class PriceOutcomeTest(unittest.TestCase):
         self.assertEqual(price_warnings(item(9500, "9.50", "EUR")), ["mismatch", "unlikely"])
         self.assertEqual(price_warnings(item(9.5, "9.50", "COP")), ["mismatch", "unlikely"])
         self.assertEqual(price_warnings(item(9.5, "9.50", None)), ["no_currency"])
+
+
+class HalfNameTest(unittest.TestCase):
+    def names(self, *items):
+        return [item.name for item in half_names([Item(c, n, None, p, d, "COP", t) for c, n, p, d, t in items])]
+
+    def test_an_entry_with_nothing_next_to_a_price_is_a_possible_half(self):
+        self.assertEqual(self.names(("A", "Uno", 5000, None, "5"), ("A", "Dos", None, None, None)), ["Dos"])
+        self.assertEqual(self.names(("A", "Dos", None, None, None), ("A", "Uno", 5000, None, "5")), ["Dos"])
+
+    def test_what_is_not_a_half(self):
+        uno = ("A", "Uno", 5000, None, "5")
+        for other in (("A", "Dos", None, "con queso", None), ("A", "Dos", None, None, "por encargo"), ("B", "Dos", None, None, None), ("A", "Dos", 0, None, "gratis")):
+            with self.subTest(other):
+                self.assertEqual(self.names(uno, other), [])
+        self.assertEqual(self.names(("A", "Uno", None, None, None), ("A", "Dos", None, None, None)), [])
 
 
 class CurrencyTest(unittest.TestCase):

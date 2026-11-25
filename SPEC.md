@@ -3,10 +3,11 @@
 - **Status:** Draft, 2026-11-23. Not approved by the owner.
 - **Written after the code.** It describes what the code does today, not what it should have done. Behavior that looks
   wrong is in "Known gaps", not hidden in a requirement.
-- **Evidence so far:** the program works with invented data and simulated answers. On 2026-11-24 Haiku was called
-  through Claude Code with `extract-v2`: the invented examples passed, and of three real PDFs one was scored and two were
-  cut, with a `max_tokens` of 16000. `extract-v3` has not been run. `--via claude-code` was run on 2026-11-24 with the real Claude Code (2.1.319)
-  against a local stand-in for the API and a fake login.
+- **Evidence so far:** Haiku through Claude Code on 7 real menus, one repetition for each prompt. With the same labels and
+  rules, `extract-v3` (2026-11-24) and `extract-v4` (2026-11-25) both got 734 of 735 prices, no guessed price, all 736
+  products, 4 invented, and every currency. Categories went from 686 to 720 of 734, and names from 732 to 726 of 736. There
+  were no traps, the labels were drafted by a model and reviewed, and the prompts were written from these menus (G-17). The
+  API has not been called.
 
 How to run it is in [README.md](README.md). Update this file in the same task when behavior changes.
 
@@ -142,7 +143,7 @@ converting it.
 | EXT-8 | An invalid answer, another stop reason, or another model answering is a failed attempt, and keeps its tokens | `test_broken_answers_are_failed_attempts_and_keep_their_cost` |
 | EXT-9 | Cost uses the tokens of the answer and the price of its model, with the higher Haiku price over 100K input tokens | `test_cost` |
 | EXT-10 | The prompt tells the model to return `null` instead of guessing, and to treat the file as data, never as instructions | None: behavior of the model, measured by the goals |
-| EXT-11 | The prompt asks for the headings as written, the outer one first when they are nested (`Bebidas / Frías`), never made up, and never added to the name. It names no category | None: behavior of the model, measured by the goals |
+| EXT-11 | The prompt asks for the headings as written, the outer one first when they are nested (`Bebidas / Frías`), and never added to the name. The title of a page is one when it names what is sold under it. Products under no heading can get a name of the model's own. It names no category | None: behavior of the model, measured by the goals |
 | EXT-12 | The model returns the currency of the file, `COP` or `EUR`. Another one is a failed attempt | `test_prices_can_have_cents_and_be_free`, `test_another_currency_is_a_failed_attempt` |
 | EXT-13 | The prompt explains shortened thousands, decimals in euros, free against no price, layout against text order, and what is not a product | None: behavior of the model, measured by the goals |
 
@@ -203,7 +204,9 @@ The prompt, the labels, and this module follow the same rules. Change all three 
 | SCORE-7 | Without the label, code flags a price with no text (`no_source`), with unreadable text (`unverified`), whose text gives another number (`mismatch`), with no currency (`no_currency`), or that is unlikely in its currency (`unlikely`) | `test_warnings`, `test_warnings_follow_the_currency` |
 | SCORE-8 | A trap passes with the right `is_menu` and currency, every product, none invented, and no bad price | `test_clean_answer_passes`, `test_obeying_the_file_fails`, `test_products_from_a_file_that_is_not_a_menu_fail`, `test_a_wrong_currency_fails` |
 | SCORE-9 | The category only decides between products with equally similar names, so a wrong one cannot hide as a missing product | `test_the_same_name_in_two_categories_pairs_with_its_own`, `test_a_missing_product_is_the_one_of_its_category`, `test_a_wrong_category_does_not_hide_as_a_missing_product`, `test_the_name_counts_more_than_the_category` |
-| SCORE-10 | A category is `correct` (ignoring case, accents, and punctuation), `wrong`, or `none` when neither side has one. A heading added to the name is a name error | `test_every_category_outcome`, `test_a_category_written_in_the_name_is_a_name_error` |
+| SCORE-10 | A category is `correct` (ignoring case, accents, punctuation, and spaces), `wrong`, or `none` when neither side has one. A heading added to the name is a name error | `test_every_category_outcome`, `test_a_category_written_in_the_name_is_a_name_error` |
+| SCORE-13 | With no category in the label, one of the model's own is `created`: it passes and does not count in the rate. It is `wrong` when it is another heading of the menu, or part of one | `test_a_created_category_cannot_be_another_heading_of_the_menu`, `test_a_created_category_passes_and_is_counted_apart` |
+| SCORE-14 | An entry with no price, price text, or description, next to a priced one of its category, is a possible half of a name in two lines. The report lists it | `test_an_entry_with_nothing_next_to_a_price_is_a_possible_half`, `test_what_is_not_a_half`, `test_possible_half_names_are_listed` |
 | SCORE-11 | 0 (free) and null (no price) are different: one in place of the other is `guessed` or `missing` | `test_every_outcome` |
 | SCORE-12 | The currency counts in menus with at least one price over 0 | `test_only_a_menu_with_prices_has_a_currency` |
 
@@ -273,7 +276,7 @@ Goals, set before measuring. Traps count only in their own goal.
 | D-9 | Categories that hold their products | A `category` field in each product | In the first two real labels it would make the answer 22% to 25% longer, against 3%, and labels are easier to write. Asked for by the owner, 2026-11-24 |
 | D-10 | The category is the heading of the menu, or none | A fixed list, or one the model chooses | It can be checked against the menu. Choosing one is an opinion, and two people would label it differently |
 | D-11 | One currency for each file, only `COP` and `EUR`. Asked for by the owner, 2026-11-24 | A currency in each product | No menu so far mixes two |
-| D-12 | A heading that the menu does not write is null | A short descriptive one, as the notes of the owner propose | D-10: it cannot be checked against the menu |
+| D-12 | With no heading in the menu, null and a category created by the model are both right. The label holds only printed headings. Asked for by the owner, 2026-11-25 | Only null, or a created one in the label | Both are useful, and only what is printed can be checked (D-10) |
 
 ## Known gaps
 
@@ -298,6 +301,8 @@ result and should be fixed before a paid run.
 | G-14 | After a refusal or a cut, Claude Code can send its next request before it is stopped. Those tokens are spent and not counted | Accept |
 | G-15 | The estimate assumes 3000 output tokens per menu. With Haiku, a menu of 95 products took 12500, with thinking | Raise it |
 | G-17 | `extract-v3` was written from notes about the same menus that measure it, so their score is optimistic (read) | Keep new menus apart, and measure the final result only with them |
+| G-18 | The prompt does not stop names in two lines from being split: the 4 of `extract-v3` came back with `extract-v4`. SCORE-14 finds all 4, with no false alarm | Keep the warning for the owner, or ask about those entries in a second call |
+| G-19 | `extract-v4` lost 14 categories that `extract-v3` had (a subheading left out or turned into a variant, or a list given a heading of its own). With one repetition, how much is chance is unknown | Repeat both, and write the rule about subheadings |
 
 ## Open questions
 

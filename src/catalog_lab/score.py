@@ -22,7 +22,7 @@ _QUANTITIES = (
 _MIN_SIMILARITY = 0.6
 
 PriceOutcome = Literal["correct", "wrong", "missing", "guessed", "correct_null"]
-CategoryOutcome = Literal["correct", "wrong", "none"]
+CategoryOutcome = Literal["correct", "wrong", "created", "none"]
 
 
 def normalize(text: str) -> list[str]:
@@ -51,6 +51,17 @@ def price_warnings(product: Item) -> list[str]:
     return warnings if parsed == product.price else ["mismatch", *warnings]
 
 
+def half_names(items: list[Item]) -> list[Item]:
+    """Entries that look like half of a name in two lines: no price, no description, and a priced neighbour."""
+    found = []
+    for index, item in enumerate(items):
+        if item.price is None and item.price_text is None and item.description is None:
+            around = items[max(index - 1, 0):index] + items[index + 1:index + 2]
+            if any(other.category == item.category and other.price is not None for other in around):
+                found.append(item)
+    return found
+
+
 def identity(product: Item) -> tuple[tuple[str, ...], ...]:
     """What tells a product from the others. The same name in two categories is two products."""
     return tuple(normalize(product.category or "")), tuple(sorted(_tokens(product)))
@@ -60,6 +71,7 @@ def identity(product: Item) -> tuple[tuple[str, ...], ...]:
 class Pair:
     golden: Item
     extracted: Item
+    headings: frozenset[str] = frozenset()  # Those of the menu, and each part of the nested ones.
 
     @property
     def price(self) -> PriceOutcome:
@@ -74,7 +86,11 @@ class Pair:
         expected, actual = normalize(self.golden.category or ""), normalize(self.extracted.category or "")
         if not expected and not actual:
             return "none"
-        return "correct" if sorted(expected) == sorted(actual) else "wrong"
+        # Spaces do not count: some headings join two words, and a reader cannot tell.
+        if sorted(expected) == sorted(actual) or "".join(expected) == "".join(actual):
+            return "correct"
+        # With no heading in the menu, a name of the model's own is as good as none, unless it is another heading.
+        return "created" if not expected and "".join(actual) not in self.headings else "wrong"
 
     @property
     def flagged(self) -> bool:
@@ -97,6 +113,7 @@ class MenuScore:
     pairs: list[Pair] = field(default_factory=list)
     missed: list[Item] = field(default_factory=list)
     invented: list[Item] = field(default_factory=list)
+    halves: list[Item] = field(default_factory=list)
 
     @property
     def has_currency(self) -> bool:
@@ -117,6 +134,8 @@ class MenuScore:
 def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
     expected_items, actual_items = golden.items, extraction.items
     times = Counter(identity(item) for item in expected_items)
+    names = [category.name for category in golden.categories]
+    headings = frozenset("".join(normalize(part)) for name in names for part in (name, *name.split("/")))
     candidates = []
     for g_index, expected in enumerate(expected_items):
         for e_index, actual in enumerate(actual_items):
@@ -140,9 +159,10 @@ def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
         golden=golden,
         is_menu_ok=golden.is_menu == extraction.is_menu,
         currency=extraction.currency,
-        pairs=[Pair(expected_items[g], actual_items[e]) for g, e in sorted(paired.items())],
+        pairs=[Pair(expected_items[g], actual_items[e], headings) for g, e in sorted(paired.items())],
         missed=[item for i, item in enumerate(expected_items) if i not in paired],
         invented=[item for i, item in enumerate(actual_items) if i not in used],
+        halves=half_names(actual_items),
     )
 
 

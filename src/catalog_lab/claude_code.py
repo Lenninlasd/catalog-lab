@@ -1,6 +1,6 @@
 """Calls a model through Claude Code (`claude -p`), which spends the limits of a Claude plan instead of API credits.
 
-It takes the request of `messages.create` and returns the fields `extract` reads, so nothing else knows the difference.
+It takes the request of `messages.stream` and returns the fields `extract` reads, so nothing else knows the difference.
 What cannot be made equal is in SPEC.md, "Two ways to call".
 """
 

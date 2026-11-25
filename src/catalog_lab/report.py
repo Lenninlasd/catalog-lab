@@ -88,6 +88,8 @@ class Metrics:
     name_total: int
     category_hits: int
     category_total: int
+    category_created: int
+    halves: int
     guessed: int
     wrong: int
     wrong_flagged: int
@@ -110,6 +112,8 @@ def measure(scores: list[MenuScore]) -> Metrics:
         name_total=len(pairs),
         category_hits=categories["correct"],
         category_total=categories["correct"] + categories["wrong"],
+        category_created=categories["created"],
+        halves=sum(len(score.halves) for score in scores),
         guessed=outcomes["guessed"],
         wrong=outcomes["wrong"],
         wrong_flagged=sum(pair.flagged for pair in pairs if pair.price in ("wrong", "guessed")),
@@ -168,6 +172,7 @@ def _render_model(result: ModelResult, via: str) -> list[str]:
         f"{metrics.wrong_flagged}; correct but flagged {metrics.false_alarms}; "
         f"invented descriptions {metrics.invented_descriptions}"
     )
+    lines.append(f"  possible half names {metrics.halves}; categories created where the menu has none {metrics.category_created}")
     for kind in ("pdf", "flyer", "photo", "text"):
         part = measure([score for score in result.regular if score.golden.kind == kind])
         if part.coverage_total:
@@ -202,6 +207,7 @@ def _problems(score: MenuScore) -> list[str]:
             found.append(f"name: {pair.golden} -> {pair.extracted.name} / {pair.extracted.variant}")
         if pair.category == "wrong":
             found.append(f"category: {pair.golden}: got {pair.extracted.category}")
+    found += [f"possible half name: {item}" for item in score.halves]
     found += [f"missed: {item}" for item in score.missed]
     found += [f"invented: {item} at {item.price}" for item in score.invented]
     return found
