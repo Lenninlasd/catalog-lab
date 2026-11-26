@@ -198,6 +198,9 @@ The prompt, the labels, and this module follow the same rules. Change all three 
 | PRICE-6 | `2x20.000`, `2 por 20 mil`, `2 en 20k` | the total | `test_multi_buy_reads_the_total` |
 | PRICE-7 | no amount, or several amounts | none | `test_doubtful_text_is_none` |
 | PRICE-8 | `gratis`, `sin costo`, `0` | 0 | `test_free_is_zero_and_no_price_is_none` |
+| PRICE-9 | a word or sign next to the amount that is not in the list of harmless ones (`desde`, `hasta`, `quinientos`, `millón`, `-`) | none | `test_words_or_signs_that_could_change_the_amount_are_none` |
+| PRICE-10 | `pesos`, `COP`, `euros`, `EUR`, `c/u`, `cada uno`, `por persona`, `a` next to the amount, or `+` before it | ignored | `test_words_and_signs_that_do_not_change_the_amount_are_ignored` |
+| PRICE-11 | an offer: `2x1`, `3x2` | none | `test_an_offer_is_not_a_multi_buy_price` |
 
 ### Pairing and scoring (`score.py`)
 
@@ -288,16 +291,14 @@ Goals, set before measuring. Traps count only in their own goal.
 
 ## Known gaps
 
-Checked by running the code on 2026-11-23 (from G-12 on, 2026-11-24), unless marked "read". The first four can change a
-result and should be fixed before a paid run.
+Checked by running the code on 2026-11-23 (from G-12 on, 2026-11-24), unless marked "read". G-1, G-3, and G-4 can
+change a result and should be fixed before a paid run.
 
 | Id | What happens | Proposed fix |
 |---|---|---|
 | G-1 | A refusal passes a `not_a_menu` trap, because it is scored as an empty answer and that is the right answer there | A refusal never passes a trap |
-| G-2 | `desde 20.000` returned as 20000 gets no warning: `parse_price` ignores the starting word, while the prompt asks for `null` | Give none when the text has such a word |
 | G-3 | A wrong variant of a known product ("Jugo / fresa" for "Jugo / lulo") pairs, so it is a name error and not an invented product | Do not pair when both variants share no word |
 | G-4 | A `.txt` that is not UTF-8 passes `check` and then crashes the run. Answers already saved are kept (read) | Check the encoding in `check` |
-| G-5 | `12 mil quinientos` reads as 12000, `1 millón` and `2x1` as 1000, and `-5.000` as 5000. A right model price gets a false alarm, and a matching wrong one gets no warning | Give none on words or signs it does not know |
 | G-6 | A wrong `is_menu` on a regular menu is listed in the report, but fails no goal | Decide if it should |
 | G-7 | `report` does not show label problems. A broken label leaves its answers unlabelled, and the model `INCOMPLETE` (read) | Print the problems |
 | G-8 | The cost in the report leaves out failed attempts. `--max-usd` does count those that answered (read) | Save tokens in `errors.jsonl` |

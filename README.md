@@ -46,6 +46,15 @@ uv run catalog-lab run --models haiku --via api --yes
 plan reaches its limit the run stops too. It keeps the answers it has but cannot resume, so use few models and repetitions
 at a time. Compare models within one way, not across the two. The rest of the differences are in [SPEC.md](SPEC.md).
 
+## See the answers in the store mock-up
+
+`scripts/export_front.py` copies the saved answers of one model, with their warnings, labels, and menus, to the store
+mock-up in the `playground/` of `alameda-dir`. It calls no model, and writes only to a folder that git ignores.
+
+```sh
+uv run python scripts/export_front.py runs/<date> --out <alameda-dir>/playground/src/store/data.local
+```
+
 ## Labels
 
 ```json
