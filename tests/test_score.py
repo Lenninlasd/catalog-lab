@@ -82,17 +82,11 @@ class CategoryTest(unittest.TestCase):
     def test_every_category_outcome(self):
         for expected, actual, outcome in [
             ("Bebidas Frías", "BEBIDAS FRIAS", "correct"), ("Bebidas / Frías", "Bebidas: frías", "correct"),
-            ("Bebidas Frías", "Bebidas", "wrong"), ("Bebidas Frías", None, "wrong"), (None, "Bebidas Frías", "created"), (None, None, "none"),
+            ("Bebidas Frías", "Bebidas", "wrong"), ("Bebidas Frías", None, "wrong"), (None, "Bebidas Frías", "wrong"), (None, None, "none"),
             ("SalchiPapas", "Salchi papas", "correct"), ("Bebidas / Frías", "Frías", "wrong"),
         ]:
             with self.subTest(expected=expected, actual=actual):
                 self.assertEqual(self.categories({expected: [("Limonada", 8000)]}, {actual: [("Limonada", 8000)]}), [outcome])
-
-    def test_a_created_category_cannot_be_another_heading_of_the_menu(self):
-        golden = {None: [("Servilletas", 500)], "Bebidas / Frías": [("Limonada", 8000)]}
-        for created, outcome in (("Varios", "created"), ("Frías", "wrong"), ("BEBIDAS", "wrong"), ("Bebidas / frias", "wrong")):
-            with self.subTest(created):
-                self.assertEqual(self.categories(golden, {created: [("Servilletas", 500)], "Bebidas - Frías": [("Limonada", 8000)]})[0], outcome)
 
     def test_the_same_name_in_two_categories_pairs_with_its_own(self):
         golden = {"Bebidas frías": [("Café", 6000)], "Bebidas calientes": [("Café", 4000)]}

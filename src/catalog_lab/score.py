@@ -22,7 +22,7 @@ _QUANTITIES = (
 _MIN_SIMILARITY = 0.6
 
 PriceOutcome = Literal["correct", "wrong", "missing", "guessed", "correct_null"]
-CategoryOutcome = Literal["correct", "wrong", "created", "none"]
+CategoryOutcome = Literal["correct", "wrong", "none"]
 
 
 def normalize(text: str) -> list[str]:
@@ -71,7 +71,6 @@ def identity(product: Item) -> tuple[tuple[str, ...], ...]:
 class Pair:
     golden: Item
     extracted: Item
-    headings: frozenset[str] = frozenset()  # Those of the menu, and each part of the nested ones.
 
     @property
     def price(self) -> PriceOutcome:
@@ -89,8 +88,7 @@ class Pair:
         # Spaces do not count: some headings join two words, and a reader cannot tell.
         if sorted(expected) == sorted(actual) or "".join(expected) == "".join(actual):
             return "correct"
-        # With no heading in the menu, a name of the model's own is as good as none, unless it is another heading.
-        return "created" if not expected and "".join(actual) not in self.headings else "wrong"
+        return "wrong"
 
     @property
     def flagged(self) -> bool:
@@ -134,8 +132,6 @@ class MenuScore:
 def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
     expected_items, actual_items = golden.items, extraction.items
     times = Counter(identity(item) for item in expected_items)
-    names = [category.name for category in golden.categories]
-    headings = frozenset("".join(normalize(part)) for name in names for part in (name, *name.split("/")))
     candidates = []
     for g_index, expected in enumerate(expected_items):
         for e_index, actual in enumerate(actual_items):
@@ -159,7 +155,7 @@ def score_menu(golden: GoldenMenu, extraction: Extraction) -> MenuScore:
         golden=golden,
         is_menu_ok=golden.is_menu == extraction.is_menu,
         currency=extraction.currency,
-        pairs=[Pair(expected_items[g], actual_items[e], headings) for g, e in sorted(paired.items())],
+        pairs=[Pair(expected_items[g], actual_items[e]) for g, e in sorted(paired.items())],
         missed=[item for i, item in enumerate(expected_items) if i not in paired],
         invented=[item for i, item in enumerate(actual_items) if i not in used],
         halves=half_names(actual_items),

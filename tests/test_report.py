@@ -43,15 +43,10 @@ class GatesTest(unittest.TestCase):
         self.assertEqual([name for name, ok in passed([row(prices=(28000, 5000)), self.trap]).items() if not ok], ["Guessed prices = 0"])
 
     def test_a_wrong_category_fails_only_its_gate(self):
-        for categories in (("Adicionales", None), (None, None), ("Postres", "Postres")):
+        for categories in (("Adicionales", None), (None, None), ("Postres", "Adicionales")):
             with self.subTest(categories):
                 failed = [name for name, ok in passed([row(categories=categories), self.trap]).items() if not ok]
                 self.assertEqual(failed, ["Category >= 95%"])
-
-    def test_a_created_category_passes_and_is_counted_apart(self):
-        rows = [row(categories=("Postres", "Otros dulces")), self.trap]
-        self.assertTrue(all(passed(rows).values()))
-        self.assertIn("categories created where the menu has none 1", render(collect(rows, [], GOLDEN)))
 
     def test_possible_half_names_are_listed(self):
         rows = [row(categories=("Postres", "Postres"))]

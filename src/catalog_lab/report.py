@@ -88,7 +88,6 @@ class Metrics:
     name_total: int
     category_hits: int
     category_total: int
-    category_created: int
     halves: int
     guessed: int
     wrong: int
@@ -112,7 +111,6 @@ def measure(scores: list[MenuScore]) -> Metrics:
         name_total=len(pairs),
         category_hits=categories["correct"],
         category_total=categories["correct"] + categories["wrong"],
-        category_created=categories["created"],
         halves=sum(len(score.halves) for score in scores),
         guessed=outcomes["guessed"],
         wrong=outcomes["wrong"],
@@ -172,7 +170,7 @@ def _render_model(result: ModelResult, via: str) -> list[str]:
         f"{metrics.wrong_flagged}; correct but flagged {metrics.false_alarms}; "
         f"invented descriptions {metrics.invented_descriptions}"
     )
-    lines.append(f"  possible half names {metrics.halves}; categories created where the menu has none {metrics.category_created}")
+    lines.append(f"  possible half names {metrics.halves}")
     for kind in ("pdf", "flyer", "photo", "text"):
         part = measure([score for score in result.regular if score.golden.kind == kind])
         if part.coverage_total:

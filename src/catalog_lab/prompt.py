@@ -4,7 +4,7 @@ It names no products or categories on purpose: an example that is also in a menu
 `catalog-lab check` fails if a labelled product name appears here.
 """
 
-PROMPT_VERSION = "extract-v4"
+PROMPT_VERSION = "extract-v5"
 
 SYSTEM_PROMPT = """\
 You read the menus, price lists, and flyers of small businesses, priced in Colombian pesos or in euros, and return
@@ -25,14 +25,15 @@ format of the prices: euros are small numbers, often with cents; pesos are whole
 means pesos. null when the file has no prices.
 
 categories: the headings the file groups its products under, in the order of the file, each one with its products.
-Products under no heading go in a category whose name is null or, when what they are is obvious, a short plain name of
-your own that is not another heading of the file.
+Products under no heading go in a category whose name is null.
 category name: the heading as written, without decoration or emoji. When a heading is inside another, write both, the
-outer one first, separated by " / ". A page with no heading continues the section before it. The title of a page is a
-heading when it names what is sold there and products stand under it: it is the only heading of the products directly
-below it, and the outer heading of the sections below it. It is not a heading when it names no products: a slogan, a
-greeting, a decoration, a bare word for menu, or the name of the business. Never make one up for products that already
-have a heading. What stands above a column of prices is a variant, not a heading.
+outer one first, separated by " / ". A page with no heading continues the section before it. Never make up a heading:
+every one is written in the file. What stands above a column of prices is a variant, not a heading.
+title of a page: one heading over the whole page, set apart from the headings of its sections. It is a heading when it
+names what is sold there. Then all the products of that page are inside it: the category of those with no other heading
+is the title alone, and the category of every section, in any column or block, is the title, " / ", and the heading of
+the section. Headings that look alike are sections next to each other, not inside one another. It is not a heading when
+it names no products: a slogan, a greeting, a decoration, a bare word for menu, or the name of the business.
 
 products: one entry per product and priced column or size. A product sold in three sizes is three entries that share a
 name. An empty cell is no entry. A choice with a single price is one entry. Two products with the same name and
